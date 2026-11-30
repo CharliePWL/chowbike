@@ -421,18 +421,78 @@ function wrapWithEnduranceFill(
   ];
 }
 
+/**
+ * Expands N repetitions with an optional recovery step strictly BETWEEN sets (1..N-1).
+ */
+function buildSetsWithBetweenRest(
+  setCount: number,
+  workItems: FitPlanItem[],
+  betweenStep: FitStep | null
+): FitPlanItem[] {
+  if (setCount <= 1 || !betweenStep) {
+    return setCount <= 1
+      ? workItems
+      : [{ type: 'repeat', repeatCount: setCount, items: workItems }];
+  }
+  const result: FitPlanItem[] = [];
+  for (let s = 0; s < setCount; s++) {
+    result.push(...workItems);
+    if (s < setCount - 1) {
+      result.push(betweenStep);
+    }
+  }
+  return result;
+}
+
+function parseInnerCycleParts(
+  innerBody: string,
+  fallbackZone: string,
+  ftpWatts: number
+): FitStep[] {
+  const innerParts = innerBody.split(/\s*(?:\/|\+|into)\s*/i);
+  const steps: FitStep[] = [];
+  innerParts.forEach((part, idx) => {
+    const sec = parseDurationSeconds(part);
+    if (sec && sec > 0) {
+      const intensity: StepIntensity = idx === 0 ? 'active' : 'recovery';
+      steps.push({
+        type: 'step',
+        name: intensity === 'active' ? 'Work' : 'Recovery',
+        durationSeconds: sec,
+        intensity,
+        power: parsePowerWatts(
+          part,
+          idx === 0 ? fallbackZone : 'Recovery',
+          ftpWatts
+        ),
+      });
+    }
+  });
+  return steps;
+}
+
 function parseLine(
   rawLine: string,
   fallbackZone: string,
   ftpWatts: number
 ): FitPlanItem[] {
-  const line = rawLine.trim().replace(/^[•\-*]\s*/, '');
+  const line = rawLine
+    .trim()
+    .replace(/^[•\-*]\s*/, '')
+    .replace(/^(?:main\s*set|warm-?up|cool-?down|set\s*\d+)\s*:\s*/i, '')
+    .trim();
   if (!line) return [];
 
   const lower = line.toLowerCase();
 
-  // Warmup / Cooldown
-  if (/\b(warmup|warm-up|warm up|cooldown|cool-down|cool down)\b/i.test(lower)) {
+  // Warmup / Cooldown (only when the clause itself is primarily a warmup or cooldown, not a full workout paragraph)
+  if (
+    /^\s*(?:easy\s+)?(?:\d|\b(?:warmup|warm-up|warm up|cooldown|cool-down|cool down)\b)/i.test(
+      lower
+    ) &&
+    /\b(warmup|warm-up|warm up|cooldown|cool-down|cool down)\b/i.test(lower) &&
+    !/\d+\s*[x×]\s*\d+/i.test(lower)
+  ) {
     const idx = line.search(/\b(with|including)\b/i);
     const clean = idx > 0 ? line.slice(0, idx).trim() : line;
     const duration = parseDurationSeconds(clean) ?? parseDurationSeconds(line);
@@ -456,6 +516,40 @@ function parseLine(
     }
   }
 
+  // Nested sets with cycles/reps:
+  // e.g. "3x12min over-unders structured as 4 cycles of (2min at 320W / 1min at 260W) with 5min recovery at 150W between sets"
+  // or "3x10m as 5x(1m @ 400W / 1m @ 250W) with 5m recovery"
+  const structuredCycleMatch = line.match(
+    /^(\d+)\s*[x×]\s*[^()]*?(?:as|of)\s+(\d+)\s*(?:cycles?|reps?|intervals?|sets?)?\s*(?:of\s*)?[x×]?\s*\(([^)]+)\)(.*)$/i
+  );
+  if (structuredCycleMatch) {
+    const sets = Number(structuredCycleMatch[1]);
+    const cycles = Number(structuredCycleMatch[2]);
+    const innerBody = structuredCycleMatch[3];
+    const trailing = structuredCycleMatch[4] ?? '';
+    const repSteps = parseInnerCycleParts(innerBody, fallbackZone, ftpWatts);
+
+    if (sets > 0 && cycles > 0 && repSteps.length > 0) {
+      const innerRepeat: FitRepeatBlock = {
+        type: 'repeat',
+        repeatCount: cycles,
+        items: repSteps,
+      };
+      const betweenSec = parseDurationSeconds(trailing);
+      const betweenStep: FitStep | null =
+        betweenSec && betweenSec > 0
+          ? {
+              type: 'step',
+              name: 'Set Recovery',
+              durationSeconds: betweenSec,
+              intensity: 'recovery',
+              power: parsePowerWatts(trailing, 'Recovery', ftpWatts),
+            }
+          : null;
+      return buildSetsWithBetweenRest(sets, [innerRepeat], betweenStep);
+    }
+  }
+
   // Nested sets: "3x13x(30s @ 430-470W / 15s @ 185W) 4m @ 200W"
   const nestedMatch = line.match(
     /^(\d+)\s*[x×]\s*(\d+)\s*[x×]\s*\(([^)]+)\)(.*)$/i
@@ -465,26 +559,7 @@ function parseLine(
     const reps = Number(nestedMatch[2]);
     const innerBody = nestedMatch[3];
     const trailing = nestedMatch[4] ?? '';
-    const innerParts = innerBody.split(/\s*(?:\/|\+|into)\s*/i);
-    const repSteps: FitStep[] = [];
-
-    innerParts.forEach((part, idx) => {
-      const sec = parseDurationSeconds(part);
-      if (sec && sec > 0) {
-        const intensity: StepIntensity = idx === 0 ? 'active' : 'recovery';
-        repSteps.push({
-          type: 'step',
-          name: intensity === 'active' ? 'Work' : 'Recovery',
-          durationSeconds: sec,
-          intensity,
-          power: parsePowerWatts(
-            part,
-            idx === 0 ? fallbackZone : 'Recovery',
-            ftpWatts
-          ),
-        });
-      }
-    });
+    const repSteps = parseInnerCycleParts(innerBody, fallbackZone, ftpWatts);
 
     if (sets > 0 && reps > 0 && repSteps.length > 0) {
       const innerRepeat: FitRepeatBlock = {
@@ -492,24 +567,34 @@ function parseLine(
         repeatCount: reps,
         items: repSteps,
       };
-      const setItems: FitPlanItem[] = [innerRepeat];
       const betweenSec = parseDurationSeconds(trailing);
-      if (betweenSec && betweenSec > 0) {
-        setItems.push({
-          type: 'step',
-          name: 'Set Recovery',
-          durationSeconds: betweenSec,
-          intensity: 'recovery',
-          power: parsePowerWatts(trailing, 'Recovery', ftpWatts),
-        });
-      }
-      return sets === 1
-        ? setItems
-        : [{ type: 'repeat', repeatCount: sets, items: setItems }];
+      const betweenStep: FitStep | null =
+        betweenSec && betweenSec > 0
+          ? {
+              type: 'step',
+              name: 'Set Recovery',
+              durationSeconds: betweenSec,
+              intensity: 'recovery',
+              power: parsePowerWatts(trailing, 'Recovery', ftpWatts),
+            }
+          : null;
+      return buildSetsWithBetweenRest(sets, [innerRepeat], betweenStep);
     }
   }
 
-  // Standard repeat: "2x20' 320-340W (15m rest)"
+  // Top-level " + " separated blocks (outside parentheses), e.g. "1x5m @ 390W + 2x1m @ 470W + 3x8s sprints"
+  if (/\s\+\s/.test(line) && !/^\([^)]+\)$/.test(line)) {
+    const plusParts = line.split(/\s+\+\s+/);
+    if (plusParts.length > 1) {
+      const combined: FitPlanItem[] = [];
+      for (const part of plusParts) {
+        combined.push(...parseLine(part, fallbackZone, ftpWatts));
+      }
+      if (combined.length > 0) return combined;
+    }
+  }
+
+  // Standard repeat: "2x20' 320-340W (15m rest)" or "3x8m at 380W with 4m recovery"
   const repeatMatch = line.match(/^(\d+)\s*[x×]\s*(.+)$/i);
   if (repeatMatch) {
     const repeatCount = Number(repeatMatch[1]);
@@ -518,9 +603,29 @@ function parseLine(
       let mainText = body;
       let recoveryText: string | null = null;
 
+      // Check parenthesized recovery or cycling alternation like "4x12m (2m @ 320W / 1m @ 260W)"
       const parenMatches = [...body.matchAll(/\(([^)]+)\)/g)];
       for (let i = parenMatches.length - 1; i >= 0; i--) {
         const candidate = parenMatches[i][1];
+        if (/\s*(?:\/|\+|into)\s*/i.test(candidate)) {
+          const cycleSteps = parseInnerCycleParts(candidate, fallbackZone, ftpWatts);
+          if (cycleSteps.length >= 2) {
+            const idx = parenMatches[i].index ?? body.length;
+            const trailing = body.slice(idx + parenMatches[i][0].length).trim();
+            const betweenSec = parseDurationSeconds(trailing);
+            const betweenStep: FitStep | null =
+              betweenSec && betweenSec > 0
+                ? {
+                    type: 'step',
+                    name: 'Set Recovery',
+                    durationSeconds: betweenSec,
+                    intensity: 'recovery',
+                    power: parsePowerWatts(trailing, 'Recovery', ftpWatts),
+                  }
+                : null;
+            return buildSetsWithBetweenRest(repeatCount, cycleSteps, betweenStep);
+          }
+        }
         if (parseDurationSeconds(candidate)) {
           recoveryText = candidate;
           const idx = parenMatches[i].index ?? body.length;
@@ -528,6 +633,14 @@ function parseLine(
             body.slice(0, idx) + body.slice(idx + parenMatches[i][0].length)
           ).trim();
           break;
+        }
+      }
+
+      if (!recoveryText && /\s+(?:with|w\/)\s+/i.test(mainText)) {
+        const [workPart, recPart] = mainText.split(/\s+(?:with|w\/)\s+/i, 2);
+        if (parseDurationSeconds(workPart) && parseDurationSeconds(recPart)) {
+          mainText = workPart.trim();
+          recoveryText = recPart.trim();
         }
       }
 
@@ -561,13 +674,17 @@ function parseLine(
       if (recoveryText) {
         const recSec = parseDurationSeconds(recoveryText);
         if (recSec && recSec > 0) {
-          stepList.push({
+          const recStep: FitStep = {
             type: 'step',
             name: 'Recovery',
             durationSeconds: recSec,
             intensity: 'recovery',
             power: parsePowerWatts(recoveryText, 'Recovery', ftpWatts),
-          });
+          };
+          if (stepList.length > 0 && repeatCount > 1) {
+            return buildSetsWithBetweenRest(repeatCount, stepList, recStep);
+          }
+          stepList.push(recStep);
         }
       }
 
@@ -614,12 +731,13 @@ export function parseWorkoutToFitPlan(
   const rawText = (workout.intervals ?? '').trim();
 
   if (rawText.length > 0) {
+    // Split on newlines, semicolons, or sentence boundaries (periods not inside decimals like 1.5h)
     const lines = rawText
-      .split(/\r?\n|;/)
+      .split(/\r?\n|;|(?<!\d)\.\s+|\.(?=$)/)
       .map((l) => l.trim())
       .filter(Boolean);
 
-    // Try single-line coach-style sentence parsing first (including single-line kJ durability prescriptions with semicolons)
+    // Try single-clause coach-style sentence parsing first (including kJ durability rides)
     if (lines.length === 1 || (!rawText.includes('\n') && /\bkj\b/i.test(rawText))) {
       const coachTarget = lines.length === 1 ? lines[0] : rawText;
       const coachItems = parseCoachStyleSentence(coachTarget, workout, ftpWatts);
