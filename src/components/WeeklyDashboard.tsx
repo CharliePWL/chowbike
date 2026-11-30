@@ -1,10 +1,16 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import {
+  useOptimistic,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Bike,
   Calendar,
   ChevronLeft,
@@ -21,11 +27,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { clearAllWorkoutsAction } from '@/app/actions/training';
+import {
+  clearAllWorkoutsAction,
+  swapDaysWorkoutsAction,
+} from '@/app/actions/training';
 import { signOutAction } from '@/app/login/actions';
 import {
   addDays,
   formatDuration,
+  formatShortDayDate,
   formatWeekRange,
   getMondayOfWeek,
   getTodayDateString,
@@ -102,6 +112,23 @@ export function WeeklyDashboard({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [isClearingAll, setIsClearingAll] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
+  const [draggedDay, setDraggedDay] = useState<number | null>(null);
+  const [dropTargetDay, setDropTargetDay] = useState<number | null>(null);
+  const [moveSourceDay, setMoveSourceDay] = useState<number | null>(null);
+  const [, startSwapTransition] = useTransition();
+  const [optimisticWorkouts, applyOptimisticSwap] = useOptimistic(
+    workouts,
+    (current: Workout[], swap: { fromDay: number; toDay: number }) =>
+      current.map((w) => {
+        if (w.day_of_week === swap.fromDay) {
+          return { ...w, day_of_week: swap.toDay };
+        }
+        if (w.day_of_week === swap.toDay) {
+          return { ...w, day_of_week: swap.fromDay };
+        }
+        return w;
+      })
+  );
   const [pushFeedback, setPushFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -215,6 +242,31 @@ export function WeeklyDashboard({
     } finally {
       setIsClearingAll(false);
     }
+  }
+
+  function handleSwapDays(fromDay: number, toDay: number) {
+    if (!week?.id || fromDay === toDay) return;
+    setMoveSourceDay(null);
+    setDraggedDay(null);
+    setDropTargetDay(null);
+
+    startSwapTransition(async () => {
+      applyOptimisticSwap({ fromDay, toDay });
+      try {
+        await swapDaysWorkoutsAction({
+          weekId: week.id,
+          fromDay,
+          toDay,
+        });
+        router.refresh();
+      } catch (err) {
+        setPushFeedback({
+          type: 'error',
+          message:
+            err instanceof Error ? err.message : 'Failed to swap days.',
+        });
+      }
+    });
   }
 
   const navItems: Array<{
@@ -554,15 +606,17 @@ export function WeeklyDashboard({
             >
               {DAYS_OF_WEEK.map((d) => {
                 const dateStr = addDays(weekStart, d.day - 1);
-                const dayWorkouts = workouts.filter(
+                const dayWorkouts = optimisticWorkouts.filter(
                   (w) => w.day_of_week === d.day
                 );
                 const dayRides = completedRides.filter(
                   (r) => r.date === dateStr
                 );
+                const canReorder = Boolean(week?.id) && optimisticWorkouts.length > 0;
                 return (
                   <DayCard
                     key={d.day}
+                    day={d.day}
                     shortName={d.short}
                     fullName={d.full}
                     dateStr={dateStr}
@@ -571,6 +625,34 @@ export function WeeklyDashboard({
                     completedRides={dayRides}
                     ftpWatts={ftpWatts}
                     weekEnvironment={week?.environment ?? 'outdoor'}
+                    canReorder={canReorder}
+                    isDragging={draggedDay === d.day}
+                    isDropTarget={
+                      draggedDay !== null &&
+                      draggedDay !== d.day &&
+                      dropTargetDay === d.day
+                    }
+                    onDragStartDay={(day) => {
+                      setDraggedDay(day);
+                      setDropTargetDay(null);
+                    }}
+                    onDragEndDay={() => {
+                      setDraggedDay(null);
+                      setDropTargetDay(null);
+                    }}
+                    onDragOverDay={(day) => {
+                      if (draggedDay !== null && draggedDay !== day) {
+                        setDropTargetDay(day);
+                      }
+                    }}
+                    onDropOnDay={(toDay) => {
+                      if (draggedDay !== null && draggedDay !== toDay) {
+                        handleSwapDays(draggedDay, toDay);
+                      }
+                      setDraggedDay(null);
+                      setDropTargetDay(null);
+                    }}
+                    onRequestMoveDay={(day) => setMoveSourceDay(day)}
                   />
                 );
               })}
@@ -632,6 +714,94 @@ export function WeeklyDashboard({
           event={eventModalState.event}
           onClose={() => setEventModalState({ open: false, event: null })}
         />
+      ) : null}
+
+      {moveSourceDay !== null ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Move or swap day"
+        >
+          <div className="w-full max-w-md rounded-t-xl border border-[#E1E5EB] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-xl sm:rounded-lg sm:p-6">
+            <div className="mb-4 flex items-center justify-between border-b border-[#E1E5EB] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#EFF6FF] text-[#0077C8]">
+                  <ArrowLeftRight className="h-4 w-4 stroke-[2]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold tracking-tight text-[#1B2733]">
+                    Swap{' '}
+                    {DAYS_OF_WEEK.find((d) => d.day === moveSourceDay)?.full ??
+                      'Day'}
+                  </h2>
+                  <p className="font-mono text-[11px] text-[#64748B]">
+                    Tap a target day to swap sessions
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveSourceDay(null)}
+                aria-label="Close move day picker"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E1E5EB] bg-[#F8FAFC] text-[#64748B] hover:text-[#1B2733]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {DAYS_OF_WEEK.map((d) => {
+                const isSource = d.day === moveSourceDay;
+                const targetWorkouts = optimisticWorkouts.filter(
+                  (w) => w.day_of_week === d.day
+                );
+                const summary =
+                  targetWorkouts.length > 0
+                    ? targetWorkouts
+                        .map((w) =>
+                          w.duration_minutes > 0
+                            ? `${w.title} (${formatDuration(w.duration_minutes)})`
+                            : w.title
+                        )
+                        .join(', ')
+                    : 'No session scheduled';
+                const targetDateStr = addDays(weekStart, d.day - 1);
+
+                return (
+                  <button
+                    key={d.day}
+                    type="button"
+                    disabled={isSource}
+                    onClick={() => handleSwapDays(moveSourceDay, d.day)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-left transition ${
+                      isSource
+                        ? 'cursor-default border-[#0077C8] bg-[#EFF6FF] text-[#0077C8]'
+                        : 'border-[#E1E5EB] bg-[#F8FAFC] text-[#1B2733] hover:border-[#0077C8] hover:bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold uppercase">
+                          {d.short}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#64748B]">
+                          {formatShortDayDate(targetDateStr)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-[#334155]">
+                        {summary}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] font-semibold uppercase">
+                      {isSource ? 'Selected' : 'Swap'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {confirmClearOpen ? (

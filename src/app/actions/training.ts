@@ -333,3 +333,70 @@ export async function clearAllWorkoutsAction() {
 
   revalidatePath('/');
 }
+
+export async function swapDaysWorkoutsAction(input: {
+  weekId: string;
+  fromDay: number;
+  toDay: number;
+}) {
+  const { supabase } = await requireAllowedUser();
+  const { weekId, fromDay, toDay } = input;
+
+  if (
+    !weekId ||
+    !Number.isInteger(fromDay) ||
+    !Number.isInteger(toDay) ||
+    fromDay < 1 ||
+    fromDay > 7 ||
+    toDay < 1 ||
+    toDay > 7 ||
+    fromDay === toDay
+  ) {
+    return;
+  }
+
+  const [{ data: fromRows, error: fromErr }, { data: toRows, error: toErr }] =
+    await Promise.all([
+      supabase
+        .from('workouts')
+        .select('id')
+        .eq('week_id', weekId)
+        .eq('day_of_week', fromDay),
+      supabase
+        .from('workouts')
+        .select('id')
+        .eq('week_id', weekId)
+        .eq('day_of_week', toDay),
+    ]);
+
+  if (fromErr) throw new Error(fromErr.message);
+  if (toErr) throw new Error(toErr.message);
+
+  const fromIds = (fromRows ?? []).map((r) => r.id);
+  const toIds = (toRows ?? []).map((r) => r.id);
+
+  const updates: Array<PromiseLike<{ error: { message: string } | null }>> = [];
+  if (fromIds.length > 0) {
+    updates.push(
+      supabase
+        .from('workouts')
+        .update({ day_of_week: toDay })
+        .in('id', fromIds)
+    );
+  }
+  if (toIds.length > 0) {
+    updates.push(
+      supabase
+        .from('workouts')
+        .update({ day_of_week: fromDay })
+        .in('id', toIds)
+    );
+  }
+
+  const results = await Promise.all(updates);
+  for (const res of results) {
+    if (res.error) throw new Error(res.error.message);
+  }
+
+  revalidatePath('/');
+}

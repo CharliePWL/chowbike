@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2 } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, GripVertical } from 'lucide-react';
 import { formatDuration, formatShortDayDate } from '@/lib/dates';
 import type { IntervalsRideSummary } from '@/lib/intervals/client';
 import {
@@ -11,6 +11,7 @@ import {
 import { WorkoutItem } from './WorkoutItem';
 
 interface DayCardProps {
+  day: number;
   shortName: string;
   fullName: string;
   dateStr: string;
@@ -19,6 +20,14 @@ interface DayCardProps {
   completedRides: IntervalsRideSummary[];
   ftpWatts: number;
   weekEnvironment?: WorkoutEnvironment;
+  canReorder?: boolean;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
+  onDragStartDay?: (day: number) => void;
+  onDragEndDay?: () => void;
+  onDragOverDay?: (day: number) => void;
+  onDropOnDay?: (toDay: number) => void;
+  onRequestMoveDay?: (day: number) => void;
 }
 
 /** Map a workout's primary zone to a TrainingPeaks-style 4px left-accent color */
@@ -41,6 +50,7 @@ function primaryZoneForDay(workouts: Workout[]): string {
 }
 
 export function DayCard({
+  day,
   shortName,
   fullName,
   dateStr,
@@ -49,6 +59,14 @@ export function DayCard({
   completedRides,
   ftpWatts,
   weekEnvironment = 'outdoor',
+  canReorder = false,
+  isDragging = false,
+  isDropTarget = false,
+  onDragStartDay,
+  onDragEndDay,
+  onDragOverDay,
+  onDropOnDay,
+  onRequestMoveDay,
 }: DayCardProps) {
   const plannedMinutes = workouts.reduce(
     (sum, item) => sum + (item.duration_minutes || 0),
@@ -76,10 +94,25 @@ export function DayCard({
   return (
     <section
       aria-label={`${fullName} ${dateStr}`}
-      className={`flex overflow-hidden rounded-lg border bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)] ${
-        isToday
-          ? 'border-[#0077C8] ring-1 ring-[#0077C8]/25'
-          : 'border-[#E1E5EB]'
+      onDragOver={(e) => {
+        if (!canReorder) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        onDragOverDay?.(day);
+      }}
+      onDrop={(e) => {
+        if (!canReorder) return;
+        e.preventDefault();
+        onDropOnDay?.(day);
+      }}
+      className={`flex overflow-hidden rounded-lg border bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)] transition ${
+        isDragging ? 'opacity-50 scale-[0.99]' : ''
+      } ${
+        isDropTarget
+          ? 'border-[#0077C8] bg-[#EFF6FF]/40 ring-2 ring-[#0077C8]'
+          : isToday
+            ? 'border-[#0077C8] ring-1 ring-[#0077C8]/25'
+            : 'border-[#E1E5EB]'
       }`}
     >
       {/* 4px TrainingPeaks compliance / zone bar */}
@@ -90,15 +123,35 @@ export function DayCard({
       />
 
       <div className="min-w-0 flex-1">
-        {/* Day header bar */}
+        {/* Day header bar (draggable on desktop + Move/Swap button for mobile & desktop) */}
         <div
+          draggable={canReorder}
+          onDragStart={(e) => {
+            if (!canReorder) return;
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', String(day));
+            onDragStartDay?.(day);
+          }}
+          onDragEnd={() => {
+            onDragEndDay?.();
+          }}
           className={`flex items-center justify-between gap-2 border-b px-3.5 py-2.5 sm:px-4 ${
+            canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+          } ${
             isToday
               ? 'border-[#1E3352] bg-[#132238] text-white'
               : 'border-[#E1E5EB] bg-[#F8FAFC] text-[#1B2733]'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
+            {canReorder ? (
+              <GripVertical
+                className={`hidden h-3.5 w-3.5 shrink-0 sm:block ${
+                  isToday ? 'text-[#94A3B8]' : 'text-[#94A3B8]'
+                }`}
+                aria-hidden="true"
+              />
+            ) : null}
             <h2 className="text-xs font-bold tracking-wider uppercase">
               {shortName}
             </h2>
@@ -112,6 +165,11 @@ export function DayCard({
             {isToday ? (
               <span className="rounded bg-[#0077C8] px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-white uppercase">
                 TODAY
+              </span>
+            ) : null}
+            {isDropTarget ? (
+              <span className="rounded bg-[#0077C8] px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-white uppercase">
+                Drop to swap
               </span>
             ) : null}
           </div>
@@ -134,6 +192,26 @@ export function DayCard({
               <span className={isToday ? 'text-[#E2E8F0]' : 'text-[#334155]'}>
                 {completedRideMinutes > 0 ? `/ ${formatDuration(plannedMinutes)}` : formatDuration(plannedMinutes)}
               </span>
+            ) : null}
+
+            {canReorder && onRequestMoveDay ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestMoveDay(day);
+                }}
+                title={`Move or swap ${fullName}`}
+                aria-label={`Move or swap ${fullName}`}
+                className={`inline-flex h-7 items-center gap-1 rounded px-1.5 text-[10px] font-semibold uppercase transition ${
+                  isToday
+                    ? 'bg-[#1D314F] text-[#CBD5E1] hover:bg-[#274066] hover:text-white'
+                    : 'border border-[#E1E5EB] bg-white text-[#64748B] hover:border-[#0077C8] hover:text-[#0077C8]'
+                }`}
+              >
+                <ArrowLeftRight className="h-3 w-3" />
+                <span className="sm:hidden">Move</span>
+              </button>
             ) : null}
           </div>
         </div>
