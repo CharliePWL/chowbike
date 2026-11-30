@@ -6,11 +6,11 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Bike,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   FileArchive,
   Flag,
-  Layers,
   Loader2,
   LogOut,
   RotateCcw,
@@ -36,6 +36,10 @@ import {
   computeWeeklyZoneSplit,
   isExportableWorkout,
 } from '@/lib/fit/intervalParser';
+import type {
+  IntervalsPowerCurveResult,
+  IntervalsRideSummary,
+} from '@/lib/intervals/client';
 import {
   DAYS_OF_WEEK,
   type AthleteProfile,
@@ -44,7 +48,6 @@ import {
   type TrainingWeek,
   type Workout,
 } from '@/types/training';
-import type { IntervalsPowerCurveResult } from '@/lib/intervals/pdc';
 import { DayCard } from './DayCard';
 import { EventCountdownBanner } from './EventCountdownBanner';
 import { EventModal } from './EventModal';
@@ -57,6 +60,7 @@ interface WeeklyDashboardProps {
   week: TrainingWeek | null;
   activeBlock: TrainingBlock | null;
   workouts: Workout[];
+  completedRides: IntervalsRideSummary[];
   events: TargetEvent[];
   profile: AthleteProfile;
   powerCurves: IntervalsPowerCurveResult;
@@ -70,6 +74,7 @@ export function WeeklyDashboard({
   week,
   activeBlock,
   workouts,
+  completedRides,
   events,
   profile,
   powerCurves,
@@ -110,9 +115,17 @@ export function WeeklyDashboard({
     (sum, item) => sum + (item.duration_minutes || 0),
     0
   );
-  const completedMinutes = workouts
+  const checkedMinutes = workouts
     .filter((item) => item.completed)
     .reduce((sum, item) => sum + (item.duration_minutes || 0), 0);
+  const syncedMinutes = completedRides.reduce(
+    (sum, ride) => sum + (ride.duration_minutes || 0),
+    0
+  );
+  const actualMinutes = syncedMinutes > 0 ? syncedMinutes : checkedMinutes;
+  const weeklyTss = Math.round(
+    completedRides.reduce((sum, ride) => sum + (ride.training_load_tss || 0), 0)
+  );
   const exportableCount = workouts.filter(isExportableWorkout).length;
   const zoneSplit = computeWeeklyZoneSplit(workouts, ftpWatts);
 
@@ -125,6 +138,25 @@ export function WeeklyDashboard({
         (p) => p.week === (week?.block_week ?? activeBlock.current_week)
       )?.phase ?? week?.block_phase
     : week?.block_phase;
+
+  const currentWeekStart = todayStr ? getMondayOfWeek(todayStr) : null;
+  const weekOffset = currentWeekStart
+    ? Math.round(
+        (Date.parse(`${weekStart}T00:00:00Z`) -
+          Date.parse(`${currentWeekStart}T00:00:00Z`)) /
+          (7 * 86_400_000)
+      )
+    : 0;
+  const weekLabel =
+    weekOffset === 0
+      ? 'Current'
+      : weekOffset === 1
+        ? 'Next Week'
+        : weekOffset === -1
+          ? 'Last Week'
+          : weekOffset > 1
+            ? `In ${weekOffset} Wks`
+            : `${Math.abs(weekOffset)} Wks Ago`;
 
   async function handleExportWeekZip() {
     if (exportableCount === 0 || isExportingZip) return;
@@ -151,7 +183,7 @@ export function WeeklyDashboard({
       }>(res, 'Failed to push week to Intervals.icu');
       setPushFeedback({
         type: 'success',
-        message: `PUSHED ${payload.pushedCount ?? exportableCount} WORKOUTS TO INTERVALS.ICU`,
+        message: `Pushed ${payload.pushedCount ?? exportableCount} workouts to Intervals.icu`,
       });
     } catch (err) {
       setPushFeedback({
@@ -185,79 +217,82 @@ export function WeeklyDashboard({
     }
   }
 
+  const navItems: Array<{
+    id: 'block' | 'events' | 'profile';
+    label: string;
+    mobileLabel: string;
+    icon: typeof Calendar;
+  }> = [
+    { id: 'block', label: 'Calendar', mobileLabel: 'Calendar', icon: Calendar },
+    { id: 'events', label: 'Events', mobileLabel: 'Events', icon: Flag },
+    { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: User },
+  ];
+
   return (
-    <div className="min-h-dvh text-[#181818]">
-      {/* Architectural Minimalist Header */}
-      <header className="sticky top-0 z-30 border-b border-[#D4D4CE] bg-[#F7F7F5]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-none border border-[#2A2A28] bg-[#181818] text-[#F7F7F5]">
-              <Bike className="h-4 w-4 stroke-[1.75]" />
+    <div className="min-h-dvh bg-[#F2F4F7] text-[#1B2733]">
+      {/* TrainingPeaks Deep Navy Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#1E3352] bg-[#132238] text-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#0077C8] text-white">
+              <Bike className="h-4 w-4 stroke-[2]" />
             </div>
-            <span className="hidden text-sm font-semibold tracking-tight text-[#181818] sm:inline">
-              Chow Cycling
-            </span>
+            <div>
+              <span className="text-sm font-bold tracking-tight text-white">
+                CHOW
+              </span>
+              <span className="ml-2 hidden font-mono text-[10px] font-medium tracking-wider text-[#94A3B8] uppercase sm:inline">
+                Training Architecture
+              </span>
+            </div>
           </div>
 
+          {/* Desktop Navigation */}
           <nav
             aria-label="Primary navigation"
-            className="inline-flex items-center border border-[#D4D4CE] bg-[#EFEFEC]"
+            className="hidden items-center gap-1 rounded-md bg-[#1D314F] p-1 md:inline-flex"
           >
-            <button
-              type="button"
-              onClick={() => setActiveTab('block')}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-none border-r border-[#D4D4CE] px-3.5 text-xs font-medium tracking-wide uppercase transition ${
-                activeTab === 'block'
-                  ? 'bg-[#3B5B7A] text-[#F7F7F5]'
-                  : 'text-[#181818] hover:bg-white'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5 stroke-[1.75]" />
-              <span className="hidden sm:inline">Current Block</span>
-              <span className="sm:hidden">Block</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('events')}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-none border-r border-[#D4D4CE] px-3.5 text-xs font-medium tracking-wide uppercase transition ${
-                activeTab === 'events'
-                  ? 'bg-[#3B5B7A] text-[#F7F7F5]'
-                  : 'text-[#181818] hover:bg-white'
-              }`}
-            >
-              <Flag className="h-3.5 w-3.5 stroke-[1.75]" />
-              Events
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('profile')}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-none px-3.5 text-xs font-medium tracking-wide uppercase transition ${
-                activeTab === 'profile'
-                  ? 'bg-[#3B5B7A] text-[#F7F7F5]'
-                  : 'text-[#181818] hover:bg-white'
-              }`}
-            >
-              <User className="h-3.5 w-3.5 stroke-[1.75]" />
-              Profile
-            </button>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded px-3.5 text-xs font-semibold tracking-wide transition ${
+                    active
+                      ? 'bg-[#0077C8] text-white shadow-xs'
+                      : 'text-[#CBD5E1] hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 stroke-[2]" />
+                  {item.label}
+                </button>
+              );
+            })}
           </nav>
 
-          <form action={signOutAction}>
-            <button
-              type="submit"
-              aria-label="Sign out"
-              title="Sign out"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-none border border-[#D4D4CE] bg-white text-[#6B6B68] transition hover:border-[#2A2A28] hover:text-[#181818]"
-            >
-              <LogOut className="h-3.5 w-3.5 stroke-[1.75]" />
-            </button>
-          </form>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-md bg-[#1D314F] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#7DD3FC] tabular-nums md:hidden">
+              <Zap className="h-3 w-3" />
+              {ftpWatts}W
+            </span>
+            <form action={signOutAction}>
+              <button
+                type="submit"
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#2C456B] bg-[#1D314F] text-[#CBD5E1] transition hover:bg-[#274066] hover:text-white sm:h-8 sm:w-8"
+              >
+                <LogOut className="h-3.5 w-3.5 stroke-[2]" />
+              </button>
+            </form>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-5 py-7 sm:px-8 sm:py-9">
+      <main className="mx-auto max-w-5xl px-3.5 pt-4 pb-24 sm:px-8 sm:py-7 md:pb-10">
         {activeTab === 'profile' ? (
           <ProfileView
             profile={profile}
@@ -281,227 +316,230 @@ export function WeeklyDashboard({
               onOpenEvents={() => setActiveTab('events')}
             />
 
-            {/* Architectural Active Block Header */}
-            <section className="mb-6 rounded-none border border-[#D4D4CE] bg-white p-5 sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            {/* TrainingPeaks Weekly Summary & Controls Card */}
+            <section className="mb-4 rounded-lg border border-[#E1E5EB] bg-white p-4 shadow-[0_1px_3px_rgba(16,24,40,0.06)] sm:mb-5 sm:p-5">
+              {/* Top Row: Week Range + Navigator */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                    <span className="border border-[#2A2A28] bg-[#181818] px-2 py-0.5 font-medium text-[#F7F7F5] uppercase">
+                    <span className="rounded bg-[#132238] px-2.5 py-1 font-semibold text-white uppercase">
                       {formatWeekRange(weekStart)}
                     </span>
-                    <span className="inline-flex items-center gap-1 border border-[#D4D4CE] bg-[#F7F7F5] px-2 py-0.5 font-medium text-[#181818] tabular-nums">
-                      <Zap className="h-3 w-3 text-[#3B5B7A]" />
+                    <span className="hidden items-center gap-1 rounded bg-[#EFF6FF] px-2 py-1 font-semibold text-[#0077C8] tabular-nums md:inline-flex">
+                      <Zap className="h-3 w-3" />
                       FTP {ftpWatts}W
                     </span>
-                    {plannedMinutes > 0 ? (
-                      <span className="border border-[#D4D4CE] bg-[#EFEFEC] px-2 py-0.5 font-medium text-[#181818] tabular-nums">
-                        {formatDuration(completedMinutes)} /{' '}
-                        {formatDuration(plannedMinutes)}
-                      </span>
-                    ) : null}
                     {zoneSplit ? (
                       <span
                         title={`Weekly zone split — Z1-Z2: ${zoneSplit.lowPct}% · Z3-Z4: ${zoneSplit.moderatePct}% · Z5+: ${zoneSplit.highPct}%`}
                         className="inline-flex items-center gap-1.5"
                         aria-label={`Zone split: Z1-2 ${zoneSplit.lowPct}%, Z3-4 ${zoneSplit.moderatePct}%, Z5+ ${zoneSplit.highPct}%`}
                       >
-                        {/* Segmented horizontal zone bar */}
-                        <span className="inline-flex h-[14px] w-[72px] overflow-hidden rounded-sm border border-[#D4D4CE]">
+                        <span className="inline-flex h-3 w-[68px] overflow-hidden rounded-full bg-[#E2E8F0]">
                           <span
-                            style={{ width: `${zoneSplit.lowPct}%`, background: '#5A8299' }}
-                            className="h-full shrink-0 transition-[width]"
+                            style={{ width: `${zoneSplit.lowPct}%` }}
+                            className="h-full shrink-0 bg-[#38BDF8] transition-[width]"
                           />
                           <span
-                            style={{ width: `${zoneSplit.moderatePct}%`, background: '#B8882A' }}
-                            className="h-full shrink-0 transition-[width]"
+                            style={{ width: `${zoneSplit.moderatePct}%` }}
+                            className="h-full shrink-0 bg-[#F59E0B] transition-[width]"
                           />
                           <span
-                            style={{ width: `${zoneSplit.highPct}%`, background: '#B84A32' }}
-                            className="h-full shrink-0 transition-[width]"
+                            style={{ width: `${zoneSplit.highPct}%` }}
+                            className="h-full shrink-0 bg-[#EF4444] transition-[width]"
                           />
                         </span>
-                        <span className="font-mono text-[10px] font-medium text-[#6B6B68] tabular-nums">
-                          {zoneSplit.lowPct}
-                          <span className="text-[#9A9A95]">/</span>
-                          {zoneSplit.moderatePct}
-                          <span className="text-[#9A9A95]">/</span>
-                          {zoneSplit.highPct}
-                          <span className="ml-0.5 text-[#9A9A95]">%</span>
+                        <span className="font-mono text-[10px] font-semibold text-[#64748B] tabular-nums">
+                          {zoneSplit.lowPct}/{zoneSplit.moderatePct}/{zoneSplit.highPct}%
                         </span>
                       </span>
                     ) : null}
                   </div>
 
-                  <h1 className="mt-2.5 text-lg font-semibold leading-snug tracking-tight text-[#181818] sm:text-xl">
+                  <h1 className="mt-2.5 text-base font-bold leading-snug tracking-tight text-[#1B2733] sm:text-xl">
                     {activeBlock
                       ? `${activeBlock.name} · Week ${week?.block_week ?? activeBlock.current_week} of ${activeBlock.total_weeks}${currentPhaseLabel ? ` · ${currentPhaseLabel}` : ''}`
                       : week?.title ?? 'No Active Training Block'}
                   </h1>
 
                   {week?.focus ? (
-                    <p className="mt-1 text-xs leading-relaxed text-[#6B6B68]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
                       {week.focus}
                     </p>
                   ) : activeBlock?.goal ? (
-                    <p className="mt-1 text-xs leading-relaxed text-[#6B6B68]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
                       {activeBlock.goal}
                     </p>
                   ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {(() => {
-                    const currentWeekStart = todayStr
-                      ? getMondayOfWeek(todayStr)
-                      : null;
-                    const weekOffset = currentWeekStart
-                      ? Math.round(
-                          (Date.parse(`${weekStart}T00:00:00Z`) -
-                            Date.parse(`${currentWeekStart}T00:00:00Z`)) /
-                            (7 * 86_400_000)
-                        )
-                      : 0;
-
-                    const weekLabel =
-                      weekOffset === 0
-                        ? 'Current'
-                        : weekOffset === 1
-                          ? 'Next Week'
-                          : weekOffset === -1
-                            ? 'Last Week'
-                            : weekOffset > 1
-                              ? `In ${weekOffset} Wks`
-                              : `${Math.abs(weekOffset)} Wks Ago`;
-
-                    return (
-                      <div className="inline-flex items-center border border-[#D4D4CE] bg-[#F7F7F5]">
-                        <Link
-                          href={`/?week=${prevWeekStart}`}
-                          aria-label="Previous week"
-                          className="inline-flex h-8 w-8 items-center justify-center border-r border-[#D4D4CE] text-[#181818] transition hover:bg-white"
-                        >
-                          <ChevronLeft className="h-4 w-4 stroke-[1.75]" />
-                        </Link>
-                        {weekOffset === 0 ? (
-                          <span className="inline-flex h-8 cursor-default items-center border-r border-[#D4D4CE] bg-[#EFEFEC] px-3 font-mono text-[11px] font-medium text-[#6B6B68] uppercase select-none">
-                            {weekLabel}
-                          </span>
-                        ) : (
-                          <Link
-                            href="/"
-                            title="Return to current week"
-                            className="inline-flex h-8 items-center border-r border-[#D4D4CE] px-3 font-mono text-[11px] font-medium text-[#3B5B7A] uppercase transition hover:bg-white"
-                          >
-                            {weekLabel}
-                          </Link>
-                        )}
-                        <Link
-                          href={`/?week=${nextWeekStart}`}
-                          aria-label="Next week"
-                          className="inline-flex h-8 w-8 items-center justify-center text-[#181818] transition hover:bg-white"
-                        >
-                          <ChevronRight className="h-4 w-4 stroke-[1.75]" />
-                        </Link>
-                      </div>
-                    );
-                  })()}
-
-                  {exportableCount > 0 ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isPushingIntervals}
-                        onClick={handlePushToIntervals}
-                        title="Push active week to Intervals.icu calendar"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-none border border-[#3B5B7A] bg-[#3B5B7A] px-3 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:bg-[#2E4861] disabled:opacity-50"
-                      >
-                        {isPushingIntervals ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3 w-3 stroke-[1.75]" />
-                        )}
-                        <span className="hidden md:inline">
-                          Push Week to Intervals
-                        </span>
-                        <span className="md:hidden">Intervals</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isExportingZip}
-                        onClick={handleExportWeekZip}
-                        title="Export Week (.ZIP of .FIT files)"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-3 font-mono text-[11px] font-medium text-[#181818] uppercase transition hover:border-[#2A2A28] hover:bg-white disabled:opacity-50"
-                      >
-                        {isExportingZip ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <FileArchive className="h-3.5 w-3.5 text-[#3B5B7A] stroke-[1.75]" />
-                        )}
-                        <span>.ZIP</span>
-                      </button>
-                    </>
-                  ) : null}
-
-                  {canGenerateNextWeek ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setBlockModalMode('next-week')}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-none border border-[#2A2A28] bg-[#181818] px-3.5 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:bg-[#3B5B7A] hover:border-[#3B5B7A]"
-                      >
-                        <Sparkles className="h-3 w-3 text-[#A8C1D8]" />
-                        <span>
-                          Generate Week {nextWeekNumber} of{' '}
-                          {activeBlock.total_weeks}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setBlockModalMode('start')}
-                        title="Start a new training block"
-                        aria-label="Start new training block"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-none border border-[#D4D4CE] bg-[#F7F7F5] text-[#6B6B68] transition hover:border-[#2A2A28] hover:bg-white hover:text-[#181818]"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5 stroke-[1.75]" />
-                      </button>
-                    </>
+                {/* Week Navigator */}
+                <div className="inline-flex w-full shrink-0 items-center overflow-hidden rounded-md border border-[#E1E5EB] bg-[#F8FAFC] sm:w-auto">
+                  <Link
+                    href={`/?week=${prevWeekStart}`}
+                    aria-label="Previous week"
+                    className="inline-flex h-10 flex-1 items-center justify-center border-r border-[#E1E5EB] text-[#1B2733] transition hover:bg-white sm:h-9 sm:w-9 sm:flex-none"
+                  >
+                    <ChevronLeft className="h-4 w-4 stroke-[2]" />
+                  </Link>
+                  {weekOffset === 0 ? (
+                    <span className="inline-flex h-10 flex-[2] cursor-default items-center justify-center border-r border-[#E1E5EB] bg-white px-4 font-mono text-[11px] font-semibold text-[#64748B] uppercase select-none sm:h-9 sm:flex-none">
+                      {weekLabel}
+                    </span>
                   ) : (
-                      <button
-                        type="button"
-                        onClick={() => setBlockModalMode('start')}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-none border border-[#2A2A28] bg-[#181818] px-3.5 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:bg-[#3B5B7A] hover:border-[#3B5B7A]"
-                      >
-                        <Sparkles className="h-3 w-3 text-[#A8C1D8]" />
-                        <span>Start Training Block</span>
-                      </button>
+                    <Link
+                      href="/"
+                      title="Return to current week"
+                      className="inline-flex h-10 flex-[2] items-center justify-center border-r border-[#E1E5EB] bg-white px-4 font-mono text-[11px] font-semibold text-[#0077C8] uppercase transition hover:bg-[#EFF6FF] sm:h-9 sm:flex-none"
+                    >
+                      {weekLabel}
+                    </Link>
                   )}
+                  <Link
+                    href={`/?week=${nextWeekStart}`}
+                    aria-label="Next week"
+                    className="inline-flex h-10 flex-1 items-center justify-center text-[#1B2733] transition hover:bg-white sm:h-9 sm:w-9 sm:flex-none"
+                  >
+                    <ChevronRight className="h-4 w-4 stroke-[2]" />
+                  </Link>
+                </div>
+              </div>
 
-                  {workouts.length > 0 || activeBlock !== null ? (
+              {/* TrainingPeaks Weekly Summary Strip */}
+              <div className="mt-4 grid grid-cols-3 gap-2 rounded-md border border-[#E1E5EB] bg-[#F8FAFC] p-2.5 sm:gap-4 sm:px-4 sm:py-3">
+                <div>
+                  <div className="font-mono text-[10px] font-semibold tracking-wider text-[#64748B] uppercase">
+                    Completed
+                  </div>
+                  <div className="mt-0.5 font-mono text-sm font-bold text-[#1F9D55] tabular-nums sm:text-base">
+                    {formatDuration(actualMinutes)}
+                  </div>
+                  <div className="font-mono text-[10px] text-[#64748B]">
+                    {completedRides.length > 0
+                      ? `${completedRides.length} ride${completedRides.length === 1 ? '' : 's'} synced`
+                      : 'Checked'}
+                  </div>
+                </div>
+
+                <div className="border-l border-[#E1E5EB] pl-2.5 sm:pl-4">
+                  <div className="font-mono text-[10px] font-semibold tracking-wider text-[#64748B] uppercase">
+                    Planned
+                  </div>
+                  <div className="mt-0.5 font-mono text-sm font-bold text-[#1B2733] tabular-nums sm:text-base">
+                    {formatDuration(plannedMinutes)}
+                  </div>
+                  <div className="font-mono text-[10px] text-[#64748B]">
+                    Weekly goal
+                  </div>
+                </div>
+
+                <div className="border-l border-[#E1E5EB] pl-2.5 sm:pl-4">
+                  <div className="font-mono text-[10px] font-semibold tracking-wider text-[#64748B] uppercase">
+                    Weekly TSS
+                  </div>
+                  <div className="mt-0.5 font-mono text-sm font-bold text-[#0077C8] tabular-nums sm:text-base">
+                    {weeklyTss > 0 ? weeklyTss : '--'}
+                  </div>
+                  <div className="font-mono text-[10px] text-[#64748B]">
+                    Intervals.icu
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons (Mobile-optimized layout) */}
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                {canGenerateNextWeek ? (
+                  <>
                     <button
                       type="button"
-                      onClick={() => {
-                        setClearError(null);
-                        setConfirmClearOpen(true);
-                      }}
-                      title="Clear all workouts"
-                      aria-label="Clear all workouts"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-2.5 font-mono text-[11px] font-medium text-[#6B6B68] uppercase transition hover:border-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                      onClick={() => setBlockModalMode('next-week')}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md bg-[#0077C8] px-3.5 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#0062A3] sm:h-9 sm:flex-none"
                     >
-                      <Trash2 className="h-3.5 w-3.5 stroke-[1.75]" />
-                      <span className="hidden sm:inline">Clear All</span>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>
+                        Generate Wk {nextWeekNumber}/{activeBlock.total_weeks}
+                      </span>
                     </button>
-                  ) : null}
-                </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setBlockModalMode('start')}
+                      title="Start a new training block"
+                      aria-label="Start new training block"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#E1E5EB] bg-[#F8FAFC] text-[#64748B] transition hover:border-[#0077C8] hover:bg-white hover:text-[#1B2733] sm:h-9 sm:w-9"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 stroke-[2]" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setBlockModalMode('start')}
+                    className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md bg-[#0077C8] px-4 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#0062A3] sm:h-9 sm:flex-none"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Start Training Block</span>
+                  </button>
+                )}
+
+                {exportableCount > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isPushingIntervals}
+                      onClick={handlePushToIntervals}
+                      title="Push active week to Intervals.icu calendar"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#132238] bg-[#132238] px-3 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#1E3352] disabled:opacity-50 sm:h-9"
+                    >
+                      {isPushingIntervals ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3 w-3 stroke-[2]" />
+                      )}
+                      <span className="hidden sm:inline">Push to Intervals</span>
+                      <span className="sm:hidden">Sync</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isExportingZip}
+                      onClick={handleExportWeekZip}
+                      title="Export Week (.ZIP of .FIT files)"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E1E5EB] bg-[#F8FAFC] px-3 font-mono text-[11px] font-semibold text-[#1B2733] uppercase transition hover:border-[#0077C8] hover:bg-white disabled:opacity-50 sm:h-9"
+                    >
+                      {isExportingZip ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileArchive className="h-3.5 w-3.5 text-[#0077C8] stroke-[2]" />
+                      )}
+                      <span>.ZIP</span>
+                    </button>
+                  </>
+                ) : null}
+
+                {workouts.length > 0 || activeBlock !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearError(null);
+                      setConfirmClearOpen(true);
+                    }}
+                    title="Clear all workouts"
+                    aria-label="Clear all workouts"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E1E5EB] bg-[#F8FAFC] px-3 font-mono text-[11px] font-semibold text-[#64748B] uppercase transition hover:border-[#DC2626] hover:bg-[#FEF2F2] hover:text-[#DC2626] sm:h-9"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 stroke-[2]" />
+                    <span className="hidden sm:inline">Clear All</span>
+                  </button>
+                ) : null}
               </div>
 
               {pushFeedback ? (
                 <div
-                  className={`mt-4 border px-3.5 py-2 font-mono text-[11px] font-medium uppercase ${
+                  className={`mt-3 rounded-md border px-3.5 py-2 font-mono text-[11px] font-semibold uppercase ${
                     pushFeedback.type === 'success'
-                      ? 'border-[#3B5B7A] bg-[#F7F7F5] text-[#3B5B7A]'
-                      : 'border-[#B91C1C]/40 bg-[#FEF2F2] text-[#991B1B]'
+                      ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                      : 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
                   }`}
                 >
                   {pushFeedback.message}
@@ -509,15 +547,18 @@ export function WeeklyDashboard({
               ) : null}
             </section>
 
-            {/* Clean Daily Timeline Layout (Mon-Sun) */}
+            {/* Daily TrainingPeaks Cards (Mon-Sun) */}
             <section
               aria-label="Daily training timeline"
-              className="grid grid-cols-1 gap-5 md:grid-cols-2"
+              className="grid grid-cols-1 gap-3.5 sm:gap-4 md:grid-cols-2"
             >
               {DAYS_OF_WEEK.map((d) => {
                 const dateStr = addDays(weekStart, d.day - 1);
                 const dayWorkouts = workouts.filter(
                   (w) => w.day_of_week === d.day
+                );
+                const dayRides = completedRides.filter(
+                  (r) => r.date === dateStr
                 );
                 return (
                   <DayCard
@@ -527,6 +568,7 @@ export function WeeklyDashboard({
                     dateStr={dateStr}
                     isToday={todayStr === dateStr}
                     workouts={dayWorkouts}
+                    completedRides={dayRides}
                     ftpWatts={ftpWatts}
                     weekEnvironment={week?.environment ?? 'outdoor'}
                   />
@@ -536,6 +578,38 @@ export function WeeklyDashboard({
           </>
         )}
       </main>
+
+      {/* Mobile Bottom Tab Bar (iPhone / Android PWA optimized) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E1E5EB] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+      >
+        <div className="grid grid-cols-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold transition ${
+                  active ? 'text-[#0077C8]' : 'text-[#64748B]'
+                }`}
+              >
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 h-0.5 w-10 rounded-full bg-[#0077C8]"
+                  />
+                ) : null}
+                <Icon className="h-5 w-5 stroke-[2]" />
+                <span>{item.mobileLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {blockModalMode ? (
         <GenerateBlockModal
@@ -562,22 +636,22 @@ export function WeeklyDashboard({
 
       {confirmClearOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-5"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-5"
           role="dialog"
           aria-modal="true"
           aria-label="Confirm clear all workouts"
         >
-          <div className="w-full max-w-md rounded-none border border-[#2A2A28] bg-[#F7F7F5] p-6">
-            <div className="mb-4 flex items-start justify-between gap-3 border-b border-[#D4D4CE] pb-4">
+          <div className="w-full max-w-md rounded-t-xl border border-[#E1E5EB] bg-white p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-xl sm:rounded-lg sm:pb-6">
+            <div className="mb-4 flex items-start justify-between gap-3 border-b border-[#E1E5EB] pb-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-none border border-[#991B1B] bg-[#FEF2F2] text-[#991B1B]">
-                  <AlertTriangle className="h-4 w-4 stroke-[1.75]" />
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#FEF2F2] text-[#DC2626]">
+                  <AlertTriangle className="h-4.5 w-4.5 stroke-[2]" />
                 </div>
                 <div>
-                  <h2 className="text-base font-semibold tracking-tight text-[#181818]">
+                  <h2 className="text-base font-bold tracking-tight text-[#1B2733]">
                     Clear All Workouts?
                   </h2>
-                  <p className="font-mono text-[11px] text-[#6B6B68] uppercase">
+                  <p className="font-mono text-[11px] text-[#64748B] uppercase">
                     This action cannot be undone
                   </p>
                 </div>
@@ -588,30 +662,30 @@ export function WeeklyDashboard({
                 disabled={isClearingAll}
                 onClick={() => setConfirmClearOpen(false)}
                 aria-label="Close confirmation dialog"
-                className="flex h-8 w-8 items-center justify-center rounded-none border border-[#D4D4CE] bg-white text-[#6B6B68] transition hover:border-[#2A2A28] hover:text-[#181818] disabled:opacity-50"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E1E5EB] bg-[#F8FAFC] text-[#64748B] transition hover:text-[#1B2733] disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-sm leading-relaxed text-[#3A3A38]">
+            <p className="text-sm leading-relaxed text-[#334155]">
               Are you sure you want to delete all scheduled workouts across every
               week and reset your current training block? Your athlete profile,
               FTP, and target events will stay untouched.
             </p>
 
             {clearError ? (
-              <div className="mt-4 rounded-none border border-[#B91C1C]/40 bg-[#FEF2F2] px-3 py-2 font-mono text-xs font-medium text-[#991B1B]">
+              <div className="mt-4 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 font-mono text-xs font-medium text-[#991B1B]">
                 {clearError}
               </div>
             ) : null}
 
-            <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#D4D4CE] pt-4">
+            <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#E1E5EB] pt-4">
               <button
                 type="button"
                 disabled={isClearingAll}
                 onClick={() => setConfirmClearOpen(false)}
-                className="rounded-none border border-[#D4D4CE] bg-white px-4 py-2 font-mono text-[11px] font-medium text-[#181818] uppercase transition hover:border-[#2A2A28] disabled:opacity-50"
+                className="h-10 rounded-md border border-[#CBD5E1] bg-white px-4 font-mono text-[11px] font-semibold text-[#1B2733] uppercase transition hover:bg-[#F8FAFC] disabled:opacity-50 sm:h-9"
               >
                 Cancel
               </button>
@@ -619,7 +693,7 @@ export function WeeklyDashboard({
                 type="button"
                 disabled={isClearingAll}
                 onClick={handleConfirmClearAll}
-                className="inline-flex items-center gap-1.5 rounded-none border border-[#991B1B] bg-[#991B1B] px-4 py-2 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:bg-[#7F1D1D] disabled:opacity-60"
+                className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#DC2626] px-4 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#B91C1C] disabled:opacity-60 sm:h-9"
               >
                 {isClearingAll ? (
                   <>

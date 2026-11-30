@@ -24,7 +24,7 @@ export function EventCountdownBanner({
     return (
       <div
         aria-hidden="true"
-        className="mb-6 h-[62px] border border-[#D4D4CE] bg-white"
+        className="mb-4 h-[60px] rounded-lg border border-[#E1E5EB] bg-white sm:mb-5"
       />
     );
   }
@@ -40,9 +40,9 @@ export function EventCountdownBanner({
 
   if (!primary) {
     return (
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-none border border-[#D4D4CE] bg-[#EFEFEC] px-5 py-3.5">
-        <div className="flex items-center gap-2.5 text-xs font-medium text-[#6B6B68]">
-          <Flag className="h-4 w-4 shrink-0 text-[#3B5B7A] stroke-[1.75]" />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E1E5EB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.05)] sm:mb-5 sm:px-5">
+        <div className="flex items-center gap-2.5 text-xs font-medium text-[#64748B]">
+          <Flag className="h-4 w-4 shrink-0 text-[#0077C8] stroke-[2]" />
           <span>
             No target races scheduled — add A/B events for AI periodization.
           </span>
@@ -50,7 +50,7 @@ export function EventCountdownBanner({
         <button
           type="button"
           onClick={onOpenEvents}
-          className="inline-flex items-center gap-1.5 rounded-none border border-[#2A2A28] bg-[#181818] px-3 py-1.5 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:border-[#3B5B7A] hover:bg-[#3B5B7A]"
+          className="inline-flex items-center gap-1.5 rounded-md bg-[#132238] px-3 py-1.5 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#0077C8]"
         >
           Events Calendar
           <ArrowRight className="h-3 w-3" />
@@ -72,27 +72,27 @@ export function EventCountdownBanner({
   return (
     <section
       aria-label="Upcoming target race countdown"
-      className="mb-6 rounded-none border border-[#2A2A28] bg-[#181818] px-5 py-4 text-[#F7F7F5]"
+      className="mb-4 rounded-lg border border-[#1E3352] bg-[#132238] px-4 py-3.5 text-white shadow-[0_1px_3px_rgba(16,24,40,0.12)] sm:mb-5 sm:px-5"
     >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-none border border-[#3B5B7A] bg-[#3B5B7A] text-[#F7F7F5] sm:mt-0">
-            <Trophy className="h-4 w-4 stroke-[1.75]" />
+        <div className="flex min-w-0 items-start gap-3 sm:items-center">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#0077C8] text-white sm:mt-0">
+            <Trophy className="h-4 w-4 stroke-[2]" />
           </div>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm font-medium tracking-tight">
-              <span className="font-mono text-[#A8C1D8] uppercase">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold tracking-tight">
+              <span className="font-mono text-[#7DD3FC] uppercase">
                 {primaryCountdown}
               </span>
               <span>
-                from {primary.name} ({primaryMeta.shortLabel})
+                to {primary.name} ({primaryMeta.shortLabel})
               </span>
-              <span className="border border-[#2A2A28] bg-[#F7F7F5] px-2 py-0.5 font-mono text-[10px] font-medium text-[#181818] uppercase">
+              <span className="rounded bg-white/95 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#132238] uppercase">
                 {primaryPhase}
               </span>
             </div>
-            <p className="mt-1 font-mono text-[11px] text-[#B5B5B0] uppercase">
+            <p className="mt-1 font-mono text-[11px] text-[#94A3B8] uppercase">
               {primary.event_type} · {formatFullDate(primary.event_date)}
             </p>
           </div>
@@ -100,7 +100,7 @@ export function EventCountdownBanner({
 
         <div className="flex flex-wrap items-center gap-2">
           {secondaryB && secondaryBDays !== null ? (
-            <span className="inline-flex items-center gap-1.5 rounded-none border border-[#3A3A38] bg-[#242422] px-2.5 py-1 font-mono text-[11px] font-medium text-[#D4D4CE] uppercase">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#2C456B] bg-[#1D314F] px-2.5 py-1 font-mono text-[11px] font-medium text-[#CBD5E1] uppercase">
               B-RACE: {secondaryB.name} · {formatCountdownLabel(secondaryBDays)}
             </span>
           ) : null}
@@ -108,7 +108,7 @@ export function EventCountdownBanner({
           <button
             type="button"
             onClick={onOpenEvents}
-            className="inline-flex items-center gap-1.5 rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-3 py-1 font-mono text-[11px] font-medium text-[#181818] uppercase transition hover:bg-white"
+            className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 font-mono text-[11px] font-semibold text-[#132238] uppercase transition hover:bg-[#EFF6FF]"
           >
             Calendar
             <ArrowRight className="h-3 w-3" />

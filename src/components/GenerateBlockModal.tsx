@@ -117,7 +117,7 @@ export function GenerateBlockModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-5"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -126,19 +126,19 @@ export function GenerateBlockModal({
           : 'Start Training Block'
       }
     >
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-none border border-[#2A2A28] bg-[#F7F7F5] p-6">
-        <div className="mb-5 flex items-center justify-between border-b border-[#D4D4CE] pb-4">
+      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-xl border border-[#E1E5EB] bg-white p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-xl sm:rounded-lg sm:p-6">
+        <div className="mb-5 flex items-center justify-between border-b border-[#E1E5EB] pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-none border border-[#2A2A28] bg-[#181818] text-[#F7F7F5]">
-              <Layers className="h-4 w-4 stroke-[1.75]" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-[#0077C8] text-white">
+              <Layers className="h-4 w-4 stroke-[2]" />
             </div>
             <div>
-              <h2 className="text-base font-semibold tracking-tight text-[#181818]">
+              <h2 className="text-base font-bold tracking-tight text-[#1B2733]">
                 {isNextWeek
                   ? `Generate Week ${nextWeekNumber} of ${activeBlock.total_weeks}`
                   : 'Start Training Block'}
               </h2>
-              <p className="font-mono text-[11px] text-[#6B6B68]">
+              <p className="font-mono text-[11px] text-[#64748B]">
                 {isNextWeek
                   ? `${activeBlock.name} · ${nextOutlineStep?.phase ?? 'Next Phase'} (adapts to last week)`
                   : 'Saves block blueprint & generates Week 1 in Watts'}
@@ -151,7 +151,7 @@ export function GenerateBlockModal({
             disabled={isGenerating}
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-8 w-8 items-center justify-center rounded-none border border-[#D4D4CE] bg-white text-[#6B6B68] transition hover:border-[#2A2A28] hover:text-[#181818] disabled:opacity-50"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E1E5EB] bg-[#F8FAFC] text-[#64748B] transition hover:text-[#1B2733] disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -258,7 +258,7 @@ export function GenerateBlockModal({
                 disabled={isGenerating}
                 value={availableHours}
                 onChange={(e) => setAvailableHours(e.target.value)}
-                className="w-24 rounded-none border border-[#D4D4CE] bg-white px-3 py-2 font-mono text-sm font-medium text-[#181818] focus:border-[#3B5B7A] focus:outline-none"
+                className="w-24 rounded-md border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-base font-medium text-[#1B2733] focus:border-[#0077C8] focus:outline-none sm:text-sm"
               />
               <div className="flex flex-wrap gap-1.5">
                 {HOUR_PRESETS.map((hrs) => (
@@ -400,23 +400,23 @@ export function GenerateBlockModal({
                   ? 'e.g., Legs felt heavy on Thursday, Saturday group ride 4h'
                   : 'e.g., Spring Kermesse buildup — Sweet Spot & VO2 durability'
               }
-              className="w-full rounded-none border border-[#D4D4CE] bg-white px-3.5 py-2.5 text-sm font-normal text-[#181818] placeholder:text-[#9A9A95] focus:border-[#3B5B7A] focus:outline-none"
+              className="w-full rounded-md border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base font-normal text-[#1B2733] placeholder:text-[#94A3B8] focus:border-[#0077C8] focus:outline-none sm:text-sm"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#D4D4CE] pt-4">
+          <div className="flex items-center justify-end gap-2 border-t border-[#E1E5EB] pt-4">
             <button
               type="button"
               disabled={isGenerating}
               onClick={onClose}
-              className="rounded-none border border-[#D4D4CE] bg-white px-4 py-2 font-mono text-[11px] font-medium text-[#181818] uppercase transition hover:border-[#2A2A28] disabled:opacity-50"
+              className="h-10 rounded-md border border-[#CBD5E1] bg-white px-4 font-mono text-[11px] font-semibold text-[#1B2733] uppercase transition hover:bg-[#F8FAFC] disabled:opacity-50 sm:h-9"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isGenerating}
-              className="inline-flex items-center gap-1.5 rounded-none border border-[#2A2A28] bg-[#181818] px-4 py-2 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:border-[#3B5B7A] hover:bg-[#3B5B7A] disabled:opacity-60"
+              className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#0077C8] px-4 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#0062A3] disabled:opacity-60 sm:h-9"
             >
               {isGenerating ? (
                 <>

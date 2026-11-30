@@ -127,26 +127,26 @@ export function ProfileView({
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="mx-auto max-w-2xl space-y-5">
       {/* AI FTP Hero Block */}
-      <section className="rounded-none border border-[#2A2A28] bg-[#181818] p-6 text-[#F7F7F5]">
+      <section className="rounded-lg border border-[#1E3352] bg-[#132238] p-5 text-white shadow-[0_1px_3px_rgba(16,24,40,0.12)] sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2 font-mono text-[11px] font-medium tracking-wider text-[#A8C1D8] uppercase">
+            <div className="flex items-center gap-2 font-mono text-[11px] font-semibold tracking-wider text-[#7DD3FC] uppercase">
               <Zap className="h-3.5 w-3.5" />
               AI-Estimated FTP Engine
             </div>
             <div className="mt-2.5 flex items-baseline gap-3">
-              <span className="font-mono text-4xl font-semibold tracking-tight tabular-nums">
+              <span className="font-mono text-4xl font-bold tracking-tight tabular-nums">
                 {ftp}W
               </span>
               {wPerKg ? (
-                <span className="border border-[#3B5B7A] bg-[#3B5B7A] px-2 py-0.5 font-mono text-[11px] font-medium text-[#F7F7F5] tabular-nums">
+                <span className="rounded bg-[#0077C8] px-2 py-0.5 font-mono text-[11px] font-semibold text-white tabular-nums">
                   {wPerKg} W/KG
                 </span>
               ) : null}
             </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-[#B5B5B0]">
+            <p className="mt-2.5 text-xs leading-relaxed text-[#CBD5E1]">
               {rationale ||
                 'All generated training blocks and .FIT workout targets derive absolute Wattage directly from this FTP.'}
             </p>
@@ -156,7 +156,7 @@ export function ProfileView({
             type="button"
             disabled={isEstimating || isSaving}
             onClick={handleRecalculateFtp}
-            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-4 font-mono text-[11px] font-medium text-[#181818] uppercase transition hover:bg-white disabled:opacity-60"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-md bg-white px-4 font-mono text-[11px] font-semibold text-[#132238] uppercase transition hover:bg-[#EFF6FF] disabled:opacity-60 sm:h-9"
           >
             {isEstimating ? (
               <>
@@ -165,7 +165,7 @@ export function ProfileView({
               </>
             ) : (
               <>
-                <Sparkles className="h-3.5 w-3.5 text-[#3B5B7A]" />
+                <Sparkles className="h-3.5 w-3.5 text-[#0077C8]" />
                 Recalculate AI FTP
               </>
             )}
@@ -173,8 +173,8 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* Hairline AI-Estimated Power Curve & Fractional Utilization Strip */}
-      <section className="grid grid-cols-2 gap-px border border-[#D4D4CE] bg-[#D4D4CE] font-mono sm:grid-cols-3 lg:grid-cols-6">
+      {/* AI-Estimated Power Curve & Fractional Utilization Strip */}
+      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[#E1E5EB] bg-[#E1E5EB] font-mono shadow-[0_1px_2px_rgba(16,24,40,0.05)] sm:grid-cols-3 lg:grid-cols-6">
         {[
           {
             label: '5S PEAK',
@@ -209,17 +209,17 @@ export function ProfileView({
         ].map((cell, idx) => (
           <div
             key={cell.label}
-            className={`px-3.5 py-3 ${idx === 5 ? 'bg-[#EFEFEC] text-[#181818]' : 'bg-white text-[#181818]'}`}
+            className={`px-3.5 py-3 ${idx === 5 ? 'bg-[#EFF6FF] text-[#1B2733]' : 'bg-white text-[#1B2733]'}`}
           >
             <div
-              className={`text-[10px] font-medium tracking-wider uppercase ${idx === 5 ? 'text-[#3B5B7A]' : 'text-[#6B6B68]'}`}
+              className={`text-[10px] font-semibold tracking-wider uppercase ${idx === 5 ? 'text-[#0077C8]' : 'text-[#64748B]'}`}
             >
               {cell.label}
             </div>
-            <div className="mt-1 text-sm font-semibold tabular-nums sm:text-base">
+            <div className="mt-1 text-sm font-bold tabular-nums sm:text-base">
               {cell.value}
             </div>
-            <div className="mt-0.5 text-[10px] font-normal text-[#6B6B68] tabular-nums">
+            <div className="mt-0.5 text-[10px] font-normal text-[#64748B] tabular-nums">
               {cell.sub}
             </div>
           </div>
@@ -227,27 +227,27 @@ export function ProfileView({
       </section>
 
       {/* Athlete Profile Form */}
-      <section className="rounded-none border border-[#D4D4CE] bg-white p-6">
-        <div className="mb-6 flex items-center gap-3.5 border-b border-[#D4D4CE] pb-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-none border border-[#D4D4CE] bg-[#EFEFEC] text-[#181818]">
-            <User className="h-4 w-4 stroke-[1.75]" />
+      <section className="rounded-lg border border-[#E1E5EB] bg-white p-5 shadow-[0_1px_3px_rgba(16,24,40,0.06)] sm:p-6">
+        <div className="mb-5 flex items-center gap-3.5 border-b border-[#E1E5EB] pb-4">
+          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-[#F8FAFC] text-[#0077C8] ring-1 ring-[#E1E5EB]">
+            <User className="h-4 w-4 stroke-[2]" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-[#181818]">
+            <h1 className="text-base font-bold tracking-tight text-[#1B2733]">
               Athlete Profile
             </h1>
-            <p className="font-mono text-xs text-[#6B6B68]">{userEmail}</p>
+            <p className="font-mono text-xs text-[#64748B]">{userEmail}</p>
           </div>
         </div>
 
-        <form onSubmit={handleSave} className="space-y-5">
+        <form onSubmit={handleSave} className="space-y-4">
           {errorMsg ? (
-            <div className="rounded-none border border-[#B91C1C]/40 bg-[#FEF2F2] px-3.5 py-2.5 font-mono text-xs font-medium text-[#991B1B]">
+            <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 font-mono text-xs font-medium text-[#991B1B]">
               {errorMsg}
             </div>
           ) : null}
           {statusMsg ? (
-            <div className="rounded-none border border-[#3B5B7A] bg-[#F7F7F5] px-3.5 py-2.5 font-mono text-xs font-medium text-[#3B5B7A]">
+            <div className="rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 font-mono text-xs font-medium text-[#15803D]">
               {statusMsg}
             </div>
           ) : null}
@@ -256,7 +256,7 @@ export function ProfileView({
             <div>
               <label
                 htmlFor="profile-age"
-                className="mb-1.5 block font-mono text-[11px] font-medium tracking-wider text-[#6B6B68] uppercase"
+                className="mb-1.5 block font-mono text-[11px] font-semibold tracking-wider text-[#64748B] uppercase"
               >
                 Age
               </label>
@@ -268,14 +268,14 @@ export function ProfileView({
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
                 placeholder="26"
-                className="w-full rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-3.5 py-2.5 font-mono text-sm font-medium text-[#181818] placeholder:text-[#9A9A95] focus:border-[#3B5B7A] focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 font-mono text-base font-medium text-[#1B2733] placeholder:text-[#94A3B8] focus:border-[#0077C8] focus:bg-white focus:outline-none sm:text-sm"
               />
             </div>
 
             <div>
               <label
                 htmlFor="profile-weight"
-                className="mb-1.5 block font-mono text-[11px] font-medium tracking-wider text-[#6B6B68] uppercase"
+                className="mb-1.5 block font-mono text-[11px] font-semibold tracking-wider text-[#64748B] uppercase"
               >
                 Weight (kg)
               </label>
@@ -288,7 +288,7 @@ export function ProfileView({
                 value={weightKg}
                 onChange={(e) => setWeightKg(e.target.value)}
                 placeholder="68.0"
-                className="w-full rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-3.5 py-2.5 font-mono text-sm font-medium text-[#181818] placeholder:text-[#9A9A95] focus:border-[#3B5B7A] focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 font-mono text-base font-medium text-[#1B2733] placeholder:text-[#94A3B8] focus:border-[#0077C8] focus:bg-white focus:outline-none sm:text-sm"
               />
             </div>
           </div>
@@ -296,7 +296,7 @@ export function ProfileView({
           <div>
             <label
               htmlFor="profile-power-data"
-              className="mb-1.5 block font-mono text-[11px] font-medium tracking-wider text-[#6B6B68] uppercase"
+              className="mb-1.5 block font-mono text-[11px] font-semibold tracking-wider text-[#64748B] uppercase"
             >
               Current Power Data &amp; Best Efforts
             </label>
@@ -306,7 +306,7 @@ export function ProfileView({
               value={powerData}
               onChange={(e) => setPowerData(e.target.value)}
               placeholder="1m: 620W · 5m: 440W · 8m uphill max: 405W · 20m: 385W · Recent 4x8m avg 390W"
-              className="w-full rounded-none border border-[#D4D4CE] bg-[#F7F7F5] px-3.5 py-2.5 font-mono text-xs leading-relaxed text-[#181818] placeholder:text-[#9A9A95] focus:border-[#3B5B7A] focus:bg-white focus:outline-none"
+              className="w-full rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 font-mono text-base leading-relaxed text-[#1B2733] placeholder:text-[#94A3B8] focus:border-[#0077C8] focus:bg-white focus:outline-none sm:text-xs"
             />
           </div>
 
@@ -314,7 +314,7 @@ export function ProfileView({
             <button
               type="submit"
               disabled={isSaving || isEstimating}
-              className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[#2A2A28] bg-[#181818] px-4 font-mono text-[11px] font-medium text-[#F7F7F5] uppercase transition hover:bg-[#3B5B7A] hover:border-[#3B5B7A] disabled:opacity-60"
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-md bg-[#0077C8] px-4 font-mono text-[11px] font-semibold text-white uppercase transition hover:bg-[#0062A3] disabled:opacity-60 sm:h-9 sm:w-auto"
             >
               {isSaving ? (
                 <>

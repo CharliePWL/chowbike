@@ -1,8 +1,12 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { WeeklyDashboard } from '@/components/WeeklyDashboard';
-import { addDays, getMondayOfWeek } from '@/lib/dates';
-import { fetchIntervalsPowerCurves } from '@/lib/intervals/client';
+import { addDays, getMondayOfWeek, getTodayDateString } from '@/lib/dates';
+import {
+  fetchIntervalsPowerCurves,
+  fetchIntervalsRidesForRange,
+  type IntervalsRideSummary,
+} from '@/lib/intervals/client';
 import { requireAllowedUser } from '@/lib/supabase/auth';
 import type {
   AthleteProfile,
@@ -70,12 +74,20 @@ async function DashboardLoader({
     ? addDays(activeBlock.start_week, (activeBlock.current_week - 1) * 7)
     : undefined;
   const weekStart = getMondayOfWeek(params.week ?? defaultBlockWeekStart);
+  const weekEnd = addDays(weekStart, 6);
+  const todayStr = getTodayDateString();
+  const shouldFetchIntervals = weekStart <= addDays(todayStr, 1);
 
-  const { data: weekData } = await supabase
-    .from('training_weeks')
-    .select('*')
-    .eq('week_start', weekStart)
-    .maybeSingle();
+  const [{ data: weekData }, intervalsWeekRides] = await Promise.all([
+    supabase
+      .from('training_weeks')
+      .select('*')
+      .eq('week_start', weekStart)
+      .maybeSingle(),
+    shouldFetchIntervals
+      ? fetchIntervalsRidesForRange(weekStart, weekEnd)
+      : Promise.resolve({ configured: true, rides: [] as IntervalsRideSummary[], error: null }),
+  ]);
 
   const week = (weekData as TrainingWeek | null) ?? null;
 
@@ -98,6 +110,7 @@ async function DashboardLoader({
       week={week}
       activeBlock={activeBlock}
       workouts={workouts}
+      completedRides={intervalsWeekRides.rides}
       events={events}
       profile={profile}
       powerCurves={powerCurves}
@@ -108,15 +121,15 @@ async function DashboardLoader({
 
 function DashboardSkeleton() {
   return (
-    <div className="min-h-dvh p-5 sm:p-8">
-      <div className="mx-auto max-w-5xl space-y-5">
-        <div className="h-14 animate-pulse border border-[#D4D4CE] bg-[#EFEFEC]" />
-        <div className="h-24 animate-pulse border border-[#D4D4CE] bg-white" />
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+    <div className="min-h-dvh bg-[#F2F4F7] p-4 sm:p-8">
+      <div className="mx-auto max-w-5xl space-y-4">
+        <div className="h-14 animate-pulse rounded-lg border border-[#E1E5EB] bg-white" />
+        <div className="h-28 animate-pulse rounded-lg border border-[#E1E5EB] bg-white" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-36 animate-pulse border border-[#D4D4CE] bg-white"
+              className="h-36 animate-pulse rounded-lg border border-[#E1E5EB] bg-white"
             />
           ))}
         </div>

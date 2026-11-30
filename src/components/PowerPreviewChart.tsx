@@ -9,20 +9,16 @@ interface PowerPreviewChartProps {
   ftpWatts: number;
 }
 
-/** Zone-coloured fill for a power bar.
- *  Z1-Z2 → steel blue family
- *  Z3-Z4 → warm amber/ochre
- *  Z5+   → burnt orange/red
- */
+/** TrainingPeaks-style zone bar colors on dark slate background */
 function barFill(watts: number, ftpWatts: number, intensity: string): string {
-  if (intensity === 'recovery' || watts < ftpWatts * 0.56) return '#3A5A72'; // deep steel blue Z1
+  if (intensity === 'recovery' || watts < ftpWatts * 0.56) return '#64748B';
   const ratio = watts / Math.max(100, ftpWatts);
-  if (ratio < 0.76) return '#4E7A96';   // Z2 endurance — mid steel
-  if (ratio < 0.90) return '#6A95AE';   // upper Z2 — lighter steel
-  if (ratio < 1.00) return '#B8882A';   // Z3 tempo — warm ochre
-  if (ratio < 1.06) return '#C47820';   // Z4 threshold — deeper amber
-  if (ratio < 1.20) return '#C46A28';   // Z5 VO2max — burnt amber
-  return '#B84A32';                      // Z6+ anaerobic — burnt red
+  if (ratio < 0.76) return '#38BDF8';
+  if (ratio < 0.90) return '#0EA5E9';
+  if (ratio < 1.00) return '#F59E0B';
+  if (ratio < 1.06) return '#F97316';
+  if (ratio < 1.20) return '#EF4444';
+  return '#DC2626';
 }
 
 export function PowerPreviewChart({
@@ -50,9 +46,8 @@ export function PowerPreviewChart({
 
   return (
     <div
-      className="mt-3 overflow-hidden rounded-sm"
+      className="mt-3 overflow-hidden rounded-md bg-[#0F172A]"
       aria-label="Workout interval power preview"
-      style={{ background: '#161618' }}
     >
       <svg
         viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -60,16 +55,14 @@ export function PowerPreviewChart({
         className="h-[52px] w-full"
         role="img"
       >
-        {/* Matte charcoal floor line */}
-        <rect x={0} y={svgHeight - 1} width={svgWidth} height={1} fill="#2A2A30" />
+        <rect x={0} y={svgHeight - 1} width={svgWidth} height={1} fill="#1E293B" />
 
-        {/* Dashed FTP reference line */}
         <line
           x1={0}
           x2={svgWidth}
           y1={ftpY}
           y2={ftpY}
-          stroke="#6B8FA8"
+          stroke="#94A3B8"
           strokeOpacity={0.55}
           strokeWidth={0.75}
           strokeDasharray="4 3"
@@ -101,9 +94,9 @@ export function PowerPreviewChart({
               y={y}
               width={width}
               height={height}
-              rx={0}
+              rx={0.5}
               fill={fill}
-              fillOpacity={0.92}
+              fillOpacity={0.94}
             >
               <title>{`${block.label}: ${durLabel} @ ${wattLabel}`}</title>
             </rect>
@@ -111,19 +104,12 @@ export function PowerPreviewChart({
         })}
       </svg>
 
-      {/* FTP label overlay */}
-      <div className="flex items-center justify-between px-2 py-1">
-        <span
-          className="font-mono text-[9px] font-medium tracking-wider uppercase"
-          style={{ color: '#6B8FA8' }}
-        >
+      <div className="flex items-center justify-between px-2.5 py-1">
+        <span className="font-mono text-[9px] font-medium tracking-wider text-[#94A3B8] uppercase">
           FTP {ftpWatts}W
         </span>
-        <span
-          className="font-mono text-[9px] font-medium tracking-wider uppercase"
-          style={{ color: '#4A4A52' }}
-        >
-          POWER
+        <span className="font-mono text-[9px] font-medium tracking-wider text-[#475569] uppercase">
+          POWER PROFILE
         </span>
       </div>
     </div>

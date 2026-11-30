@@ -20,10 +20,12 @@ export type {
 export { computeFractionalUtilization, selectReferencePeak5m } from '@/lib/intervals/pdc';
 
 export interface IntervalsRideSummary {
+  id: string;
   date: string;
   name: string;
   type: string;
   duration_minutes: number;
+  distance_km: number | null;
   average_power_watts: number | null;
   normalized_power_watts: number | null;
   training_load_tss: number | null;
@@ -59,6 +61,7 @@ interface RawIntervalsActivity {
   start_date_local?: string | null;
   moving_time?: number | null;
   elapsed_time?: number | null;
+  distance?: number | null;
   icu_average_watts?: number | null;
   average_watts?: number | null;
   icu_weighted_avg_watts?: number | null;
@@ -128,10 +131,11 @@ function roundOneDecimalOrNull(val: number | null | undefined): number | null {
 }
 
 /**
- * Fetches completed cycling activities from Intervals.icu over the past `daysBack` days.
+ * Fetches completed cycling activities from Intervals.icu for an inclusive YYYY-MM-DD date range.
  */
-export async function fetchRecentIntervalsRides(
-  daysBack = 14
+export async function fetchIntervalsRidesForRange(
+  oldestDate: string,
+  newestInclusive: string
 ): Promise<IntervalsFetchResult> {
   const creds = getIntervalsCredentials();
   if (!creds) {
@@ -142,15 +146,13 @@ export async function fetchRecentIntervalsRides(
     };
   }
 
-  const todayUtc = new Date().toISOString().slice(0, 10);
-  const oldest = addDays(todayUtc, -Math.max(1, daysBack));
-  // Include +1 UTC day so post-midnight local rides in UTC+ timezones aren't clipped
-  const newest = addDays(todayUtc, 1);
+  // Query +1 UTC day so post-midnight local rides in UTC+ timezones aren't clipped, then filter locally.
+  const queryNewest = addDays(newestInclusive, 1);
   const url = new URL(
     `https://intervals.icu/api/v1/athlete/${encodeURIComponent(creds.athleteId)}/activities`
   );
-  url.searchParams.set('oldest', oldest);
-  url.searchParams.set('newest', newest);
+  url.searchParams.set('oldest', oldestDate);
+  url.searchParams.set('newest', queryNewest);
 
   try {
     const res = await fetch(url.toString(), {
@@ -179,19 +181,29 @@ export async function fetchRecentIntervalsRides(
 
     const rides: IntervalsRideSummary[] = rawList
       .filter(isCyclingActivity)
-      .map((item) => {
+      .map((item, idx) => {
         const seconds = item.moving_time ?? item.elapsed_time ?? 0;
         const durationMinutes = Math.max(0, Math.round(seconds / 60));
         const notes =
           [item.description?.trim(), item.notes?.trim()]
             .filter(Boolean)
             .join(' | ') || null;
+        const date = (item.start_date_local ?? '').slice(0, 10);
+        const distanceKm =
+          item.distance !== null &&
+          item.distance !== undefined &&
+          Number.isFinite(item.distance) &&
+          item.distance > 0
+            ? roundOneDecimalOrNull(item.distance / 1000)
+            : null;
 
         return {
-          date: (item.start_date_local ?? '').slice(0, 10),
+          id: item.id?.trim() || `${date}-${idx}`,
+          date,
           name: item.name?.trim() || 'Cycling Ride',
           type: item.type?.trim() || 'Ride',
           duration_minutes: durationMinutes,
+          distance_km: distanceKm,
           average_power_watts: roundOrNull(
             item.icu_average_watts ?? item.average_watts
           ),
@@ -201,6 +213,7 @@ export async function fetchRecentIntervalsRides(
           ride_notes: notes,
         };
       })
+      .filter((r) => r.date >= oldestDate && r.date <= newestInclusive)
       .sort((a, b) => a.date.localeCompare(b.date));
 
     return { configured: true, rides, error: null };
@@ -214,6 +227,17 @@ export async function fetchRecentIntervalsRides(
           : 'Failed to connect to Intervals.icu.',
     };
   }
+}
+
+/**
+ * Fetches completed cycling activities from Intervals.icu over the past `daysBack` days.
+ */
+export async function fetchRecentIntervalsRides(
+  daysBack = 14
+): Promise<IntervalsFetchResult> {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const oldest = addDays(todayUtc, -Math.max(1, daysBack));
+  return fetchIntervalsRidesForRange(oldest, todayUtc);
 }
 
 /**
