@@ -22,6 +22,38 @@ import { parseApiResponse } from '@/lib/http';
 import { getZoneMeta, type Workout, type WorkoutEnvironment } from '@/types/training';
 import { PowerPreviewChart } from './PowerPreviewChart';
 
+const ATHLETE_LOG_MARKER = '\nLog: ';
+
+function splitWorkoutNotes(rawNotes: string | null): {
+  coachNote: string;
+  athleteLog: string;
+} {
+  const trimmed = (rawNotes ?? '').trim();
+  if (!trimmed) {
+    return { coachNote: '', athleteLog: '' };
+  }
+  const markerIdx = trimmed.indexOf(ATHLETE_LOG_MARKER);
+  if (markerIdx !== -1) {
+    return {
+      coachNote: trimmed.slice(0, markerIdx).trim(),
+      athleteLog: trimmed.slice(markerIdx + ATHLETE_LOG_MARKER.length).trim(),
+    };
+  }
+  if (/^\[[^\]]+\]/.test(trimmed) || /^(?:Unavailable day|Scheduled rest day)\b/i.test(trimmed)) {
+    return { coachNote: trimmed, athleteLog: '' };
+  }
+  return { coachNote: '', athleteLog: trimmed };
+}
+
+function combineWorkoutNotes(coachNote: string, athleteLog: string): string {
+  const cleanCoach = coachNote.trim();
+  const cleanLog = athleteLog.trim();
+  if (cleanCoach && cleanLog) {
+    return `${cleanCoach}${ATHLETE_LOG_MARKER}${cleanLog}`;
+  }
+  return cleanCoach || cleanLog;
+}
+
 interface WorkoutItemProps {
   workout: Workout;
   dateStr: string;
@@ -70,16 +102,18 @@ export function WorkoutItem({
   const [isAdjusting, setIsAdjusting] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
 
+  const { coachNote, athleteLog } = splitWorkoutNotes(workout.notes);
+
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isFocusedRef = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedNotesRef = useRef(workout.notes ?? '');
+  const lastSavedLogRef = useRef(athleteLog);
 
   useEffect(() => {
-    const incoming = workout.notes ?? '';
-    lastSavedNotesRef.current = incoming;
+    const { athleteLog: nextLog } = splitWorkoutNotes(workout.notes);
+    lastSavedLogRef.current = nextLog;
     if (!isFocusedRef.current && inputRef.current) {
-      inputRef.current.value = incoming;
+      inputRef.current.value = nextLog;
     }
   }, [workout.notes]);
 
@@ -117,7 +151,7 @@ export function WorkoutItem({
           intervals: editIntervals || null,
           notes: editNotes || null,
         });
-        lastSavedNotesRef.current = editNotes.trim();
+        lastSavedLogRef.current = splitWorkoutNotes(editNotes).athleteLog;
         setIsEditing(false);
         router.refresh();
       } catch (err) {
@@ -176,16 +210,18 @@ export function WorkoutItem({
     });
   }
 
-  async function persistNotes(valueToSave: string) {
-    if (valueToSave === lastSavedNotesRef.current) return;
+  async function persistNotes(nextLogRaw: string) {
+    const cleanLog = nextLogRaw.trim();
+    if (cleanLog === lastSavedLogRef.current) return;
 
     setSaveState('saving');
     try {
+      const combined = combineWorkoutNotes(coachNote, cleanLog);
       await updateWorkoutNotesAction({
         workoutId: workout.id,
-        notes: valueToSave,
+        notes: combined,
       });
-      lastSavedNotesRef.current = valueToSave;
+      lastSavedLogRef.current = cleanLog;
       setSaveState('saved');
       setTimeout(() => {
         setSaveState((prev) => (prev === 'saved' ? 'idle' : prev));
@@ -400,19 +436,25 @@ export function WorkoutItem({
             <PowerPreviewChart workout={workout} ftpWatts={ftpWatts} />
           ) : null}
 
+          {coachNote ? (
+            <p className="mt-2.5 rounded-md border border-[#E1E5EB] bg-[#F8FAFC] px-3 py-2 text-xs leading-relaxed text-[#475569] whitespace-pre-wrap select-text">
+              {coachNote}
+            </p>
+          ) : null}
+
           {/* Quick Post-ride Log */}
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-2.5 flex items-center gap-2">
             <input
               ref={inputRef}
               type="text"
-              defaultValue={workout.notes ?? ''}
+              defaultValue={athleteLog}
               onFocus={() => {
                 isFocusedRef.current = true;
               }}
               onChange={(e) => handleNotesChange(e.target.value)}
               onBlur={handleNotesBlur}
               placeholder="Log RPE, avg watts, how legs felt…"
-              aria-label={`Notes for ${workout.title}`}
+              aria-label={`Post-ride log for ${workout.title}`}
               className="w-full rounded-md border border-[#E1E5EB] bg-[#F8FAFC] px-3 py-2 text-base font-normal text-[#1B2733] placeholder:text-[#94A3B8] focus:border-[#0077C8] focus:bg-white focus:outline-none sm:py-1.5 sm:text-xs"
             />
             {saveState === 'saving' ? (
