@@ -7,6 +7,7 @@ import {
 } from '@/lib/ai/blockHelpers';
 import { formatGeminiError, generateStructuredJson } from '@/lib/ai/gemini';
 import {
+  computeTrainingPeaksModelEstimate,
   fetchIntervalsPowerCurves,
   fetchRecentIntervalsRides,
   fetchRecentIntervalsWellness,
@@ -91,7 +92,9 @@ export async function POST(request: Request) {
       fetchIntervalsPowerCurves(body.weightKg),
     ]);
 
-    const prompt = `You are an elite cycling physiologist. Estimate this rider's current Functional Threshold Power (FTP) in Watts AND update their estimated Power Duration Curve (5s, 1m, 5m, 20m, 60m in integer Watts).
+    const tpModel = computeTrainingPeaksModelEstimate(powerCurvesResult);
+
+    const prompt = `You are a sports physiologist implementing the TrainingPeaks / WKO5 Modeled FTP (mFTP) and Power-Duration Curve methodology. Estimate this rider's current Functional Threshold Power (FTP) in Watts AND full Power Duration Curve (5s, 1m, 5m, 20m, 60m in integer Watts).
 
 === ATHLETE BIOMETRICS & POWER DATA ===
 - Age: ${body.age ?? 'Not specified'}
@@ -100,11 +103,14 @@ export async function POST(request: Request) {
 - Previous AI-Estimated Power Curve: ${existingProfile?.estimated_power_curve ? JSON.stringify(existingProfile.estimated_power_curve) : 'None yet'}
 - Current Power Data / Field Tests: ${body.currentPowerData?.trim() || 'None provided'}
 
+=== TRAININGPEAKS / WKO5 PD MODEL ANCHOR (COMPUTED FROM INTERVALS.ICU 90D + 42D CURVES) ===
+${tpModel ? JSON.stringify(tpModel, null, 2) : 'Insufficient curve points for deterministic PD fit.'}
+
 === INTERVALS_ICU_ACTUAL_RIDES_LAST_14_DAYS ===
 ${formatIntervalsPromptSection(intervalsResult)}
 
-=== INTERVALS_ICU_POWER_CURVES (42D & SEASON) ===
-${formatIntervalsPowerCurveSection(powerCurvesResult, baselineFtp, body.weightKg)}
+=== INTERVALS_ICU_POWER_CURVES (42D, 90D & SEASON + MMP MODEL) ===
+${formatIntervalsPowerCurveSection(powerCurvesResult, tpModel?.modelFtpWatts ?? baselineFtp, body.weightKg)}
 
 === INTERVALS_ICU_WELLNESS_METRICS (CTL / ATL / TSB / RAMP_RATE) ===
 ${formatIntervalsWellnessSection(wellnessResult)}
@@ -112,11 +118,13 @@ ${formatIntervalsWellnessSection(wellnessResult)}
 === RECENT COMPLETED WORKOUTS & NOTES ===
 ${recentCompleted && recentCompleted.length > 0 ? JSON.stringify(recentCompleted, null, 2) : 'No completed workouts logged yet.'}
 
-=== ESTIMATION RULES ===
-1. Return a realistic integer "estimated_ftp_watts" and a brief 1-2 sentence rationale.
-2. Also return "estimated_power_curve" across 5s, 1m, 5m, 20m, and 60m:
-   - Anchor directly to any genuine maximal efforts from the Intervals.icu 42-day/season power curves, completed workouts, or field test notes.
-   - If the rider has NOT performed an all-out test at one or more durations recently (e.g., no recent 5s sprint or 60m TT), smartly interpolate/estimate those durations consistently with their rider phenotype, recent sub-maximal power numbers, and estimated FTP (ensuring watts_5s >= watts_1m >= watts_5m >= watts_20m >= watts_60m).`;
+=== TRAININGPEAKS / WKO5 ESTIMATION RULES ===
+1. Anchor closely to the TrainingPeaks / WKO5 rolling 90-day Power-Duration model (mFTP derived from the upper convex/hyperbolic envelope CP + W'/t across 3m–60m maximal efforts, cross-checked against Intervals.icu MMP model and recent 42-day rides).
+2. Ignore sub-maximal endurance rides (where 20m/60m MMP sits well below the hyperbolic upper envelope from maximal 3m–12m efforts) rather than naively taking 95% of an easy 20m ride.
+3. Account transparently in "rationale" (1-2 concise sentences) for the TrainingPeaks 90d PD mFTP / CP / W' anchor and any minor recency/detraining nuance.
+4. Return a physiologically valid "estimated_power_curve" across 5s, 1m, 5m, 20m, and 60m:
+   - Never output a 5m peak equal to or below FTP (watts_5m MUST sit around 115-130% of estimated_ftp_watts and reflect observed 90d/42d peak capability when tested).
+   - Ensure strict monotonicity: watts_5s >= watts_1m >= watts_5m >= watts_20m >= watts_60m.`;
 
     const result = await generateStructuredJson<{
       estimated_ftp_watts: number;

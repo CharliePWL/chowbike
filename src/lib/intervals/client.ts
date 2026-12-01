@@ -4,7 +4,9 @@ import { isExportableWorkout } from '@/lib/fit/intervalParser';
 import { encodeWorkoutToFit } from '@/lib/fit/workoutEncoder';
 import {
   computeFractionalUtilization,
+  computeTrainingPeaksModelEstimate,
   selectReferencePeak5m,
+  type IntervalsMmpModel,
   type IntervalsPowerCurvePeak,
   type IntervalsPowerCurveResult,
   type IntervalsPowerCurveWindow,
@@ -13,11 +15,17 @@ import type { Workout } from '@/types/training';
 
 export type {
   FractionalUtilizationMetrics,
+  IntervalsMmpModel,
   IntervalsPowerCurvePeak,
   IntervalsPowerCurveResult,
   IntervalsPowerCurveWindow,
+  TrainingPeaksModelEstimate,
 } from '@/lib/intervals/pdc';
-export { computeFractionalUtilization, selectReferencePeak5m } from '@/lib/intervals/pdc';
+export {
+  computeFractionalUtilization,
+  computeTrainingPeaksModelEstimate,
+  selectReferencePeak5m,
+} from '@/lib/intervals/pdc';
 
 export interface IntervalsRideSummary {
   id: string;
@@ -390,9 +398,21 @@ function extractCurvePeak(
   return { watts, wPerKg };
 }
 
+interface RawIntervalsAthlete {
+  sportSettings?: Array<{
+    types?: string[] | null;
+    mmp_model?: {
+      criticalPower?: number | null;
+      wPrime?: number | null;
+      pMax?: number | null;
+      ftp?: number | null;
+    } | null;
+  }> | null;
+}
+
 function parsePowerCurveWindow(
   curve: RawIntervalsPowerCurve | undefined,
-  curveId: '42d' | 's0',
+  curveId: '42d' | '90d' | 's0',
   defaultLabel: string,
   fallbackWeightKg: number | null
 ): IntervalsPowerCurveWindow | null {
@@ -406,13 +426,17 @@ function parsePowerCurveWindow(
     weightKg,
     peak5s: extractCurvePeak(curve, 5, 1, weightKg),
     peak1m: extractCurvePeak(curve, 60, 2, weightKg),
+    peak3m: extractCurvePeak(curve, 180, 5, weightKg),
     peak5m: extractCurvePeak(curve, 300, 5, weightKg),
+    peak12m: extractCurvePeak(curve, 720, 15, weightKg),
     peak20m: extractCurvePeak(curve, 1200, 15, weightKg),
+    peak40m: extractCurvePeak(curve, 2400, 30, weightKg),
+    peak60m: extractCurvePeak(curve, 3600, 45, weightKg),
   };
 }
 
 /**
- * Fetches 42-day and current-season Ride Power Duration Curves from Intervals.icu.
+ * Fetches 42-day, 90-day (TrainingPeaks PD window), and season Ride curves plus MMP model.
  */
 export async function fetchIntervalsPowerCurves(
   athleteWeightKg?: number | null
@@ -422,16 +446,20 @@ export async function fetchIntervalsPowerCurves(
     return {
       configured: false,
       last42Days: null,
+      last90Days: null,
       currentSeason: null,
+      intervalsModel: null,
       error: 'INTERVALS_API_KEY or INTERVALS_ATHLETE_ID is not set.',
     };
   }
 
-  const url = new URL(
+  const curvesUrl = new URL(
     `https://intervals.icu/api/v1/athlete/${encodeURIComponent(creds.athleteId)}/power-curves`
   );
-  url.searchParams.set('curves', '42d,s0');
-  url.searchParams.set('type', 'Ride');
+  curvesUrl.searchParams.set('curves', '42d,90d,s0');
+  curvesUrl.searchParams.set('type', 'Ride');
+
+  const athleteUrl = `https://intervals.icu/api/v1/athlete/${encodeURIComponent(creds.athleteId)}`;
 
   const fallbackWeight =
     athleteWeightKg !== null &&
@@ -442,22 +470,35 @@ export async function fetchIntervalsPowerCurves(
       : null;
 
   try {
-    const res = await fetch(url.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: creds.authHeader,
-        Accept: 'application/json',
-      },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(6_000),
-    });
+    const [res, athleteRes] = await Promise.all([
+      fetch(curvesUrl.toString(), {
+        method: 'GET',
+        headers: {
+          Authorization: creds.authHeader,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(6_000),
+      }),
+      fetch(athleteUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: creds.authHeader,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(6_000),
+      }).catch(() => null),
+    ]);
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       return {
         configured: true,
         last42Days: null,
+        last90Days: null,
         currentSeason: null,
+        intervalsModel: null,
         error: `Intervals.icu power-curves error (${res.status}): ${errText.slice(0, 180) || res.statusText}`,
       };
     }
@@ -471,11 +512,28 @@ export async function fetchIntervalsPowerCurves(
         ? raw.list
         : [];
 
-    const curve42d =
-      curves.find((c) => c.id === '42d') ?? curves[0];
-    const curveSeason =
-      curves.find((c) => c.id === 's0') ??
-      (curves.length > 1 ? curves[1] : undefined);
+    const curve42d = curves.find((c) => c.id === '42d') ?? curves[0];
+    const curve90d = curves.find((c) => c.id === '90d');
+    const curveSeason = curves.find((c) => c.id === 's0');
+
+    let intervalsModel: IntervalsMmpModel | null = null;
+    if (athleteRes && athleteRes.ok) {
+      const athleteData = (await athleteRes.json().catch(() => null)) as
+        | RawIntervalsAthlete
+        | null;
+      const rideSettings = athleteData?.sportSettings?.find((s) =>
+        s.types?.includes('Ride')
+      );
+      if (rideSettings?.mmp_model) {
+        const m = rideSettings.mmp_model;
+        intervalsModel = {
+          criticalPower: roundOrNull(m.criticalPower),
+          wPrime: roundOrNull(m.wPrime),
+          pMax: roundOrNull(m.pMax),
+          ftp: roundOrNull(m.ftp),
+        };
+      }
+    }
 
     return {
       configured: true,
@@ -485,19 +543,28 @@ export async function fetchIntervalsPowerCurves(
         'Last 42 Days',
         fallbackWeight
       ),
+      last90Days: parsePowerCurveWindow(
+        curve90d,
+        '90d',
+        'Last 90 Days',
+        fallbackWeight
+      ),
       currentSeason: parsePowerCurveWindow(
         curveSeason,
         's0',
         'Current Season',
         fallbackWeight
       ),
+      intervalsModel,
       error: null,
     };
   } catch (err) {
     return {
       configured: true,
       last42Days: null,
+      last90Days: null,
       currentSeason: null,
+      intervalsModel: null,
       error:
         err instanceof Error
           ? err.message
@@ -659,8 +726,12 @@ function serializeCurvePeaks(
     weight_kg: effWeight,
     '5s': fmt(window.peak5s),
     '1m': fmt(window.peak1m),
+    ...(window.peak3m ? { '3m': fmt(window.peak3m) } : {}),
     '5m': fmt(window.peak5m),
+    ...(window.peak12m ? { '12m': fmt(window.peak12m) } : {}),
     '20m': fmt(window.peak20m),
+    ...(window.peak40m ? { '40m': fmt(window.peak40m) } : {}),
+    ...(window.peak60m ? { '60m': fmt(window.peak60m) } : {}),
   };
 }
 
@@ -675,10 +746,11 @@ export function formatIntervalsPowerCurveSection(
   if (result.error) {
     return `Intervals.icu power curve warning: ${result.error}`;
   }
-  if (!result.last42Days && !result.currentSeason) {
+  if (!result.last42Days && !result.last90Days && !result.currentSeason) {
     return 'No power duration curve data available on Intervals.icu.';
   }
 
+  const tpModel = computeTrainingPeaksModelEstimate(result);
   const ref5m = selectReferencePeak5m(result);
   const fracUtil = ref5m
     ? computeFractionalUtilization(
@@ -703,7 +775,13 @@ export function formatIntervalsPowerCurveSection(
   return JSON.stringify(
     {
       last_42_days: serializeCurvePeaks(result.last42Days, fallbackWeightKg),
+      last_90_days_trainingpeaks_window: serializeCurvePeaks(
+        result.last90Days ?? null,
+        fallbackWeightKg
+      ),
       current_season: serializeCurvePeaks(result.currentSeason, fallbackWeightKg),
+      intervals_mmp_model: result.intervalsModel ?? null,
+      trainingpeaks_wko5_pd_model: tpModel,
       fractional_utilization: fracUtil
         ? {
             current_ftp_watts: fracUtil.ftpWatts,

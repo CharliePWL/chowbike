@@ -98,14 +98,19 @@ export function normalizeEstimatedPowerCurve(
     return Math.max(80, Math.min(2500, Math.round(num)));
   };
 
-  // Enforce descending physiological monotonicity from 5s down to 60m
-  const watts_60m = clampWatt(raw?.watts_60m, Math.round(safeFtp * 0.96));
+  // Enforce physiologically consistent TrainingPeaks PD curve bounds
+  const watts_60m = Math.min(
+    Math.round(safeFtp * 1.02),
+    clampWatt(raw?.watts_60m, Math.round(safeFtp * 0.98))
+  );
   const watts_20m = Math.max(
     watts_60m,
+    Math.round(safeFtp * 1.02),
     clampWatt(raw?.watts_20m, Math.round(safeFtp * 1.05))
   );
   const watts_5m = Math.max(
     watts_20m,
+    Math.round(safeFtp * 1.12),
     clampWatt(raw?.watts_5m, Math.round(safeFtp * 1.22))
   );
   const watts_1m = Math.max(
@@ -114,7 +119,7 @@ export function normalizeEstimatedPowerCurve(
   );
   const watts_5s = Math.max(
     watts_1m,
-    clampWatt(raw?.watts_5s, Math.round(safeFtp * 3.0))
+    clampWatt(raw?.watts_5s, Math.round(safeFtp * 2.5))
   );
 
   return {
