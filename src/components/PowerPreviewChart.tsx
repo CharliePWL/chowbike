@@ -10,15 +10,22 @@ interface PowerPreviewChartProps {
 }
 
 /** TrainingPeaks-style zone bar colors on dark slate background */
-function barFill(watts: number, ftpWatts: number, intensity: string): string {
-  if (intensity === 'recovery' || watts < ftpWatts * 0.56) return '#64748B';
+function barFill(watts: number, ftpWatts: number): string {
   const ratio = watts / Math.max(100, ftpWatts);
+  if (ratio < 0.56) return '#64748B';
   if (ratio < 0.76) return '#38BDF8';
   if (ratio < 0.90) return '#0EA5E9';
   if (ratio < 1.00) return '#F59E0B';
   if (ratio < 1.06) return '#F97316';
   if (ratio < 1.20) return '#EF4444';
   return '#DC2626';
+}
+
+function formatPreviewDuration(durationSec: number): string {
+  if (durationSec < 60) return `${durationSec}s`;
+  const mins = Math.floor(durationSec / 60);
+  const remSec = durationSec % 60;
+  return remSec === 0 ? `${mins}m` : `${mins}m${remSec}s`;
 }
 
 export function PowerPreviewChart({
@@ -38,8 +45,8 @@ export function PowerPreviewChart({
   const maxBlockWatts = Math.max(...blocks.map((b) => b.watts), ftpWatts);
   const ceilingWatts = Math.max(ftpWatts * 1.25, maxBlockWatts * 1.08);
   const svgWidth = 280;
-  const svgHeight = 52;
-  const minBarHeight = 4;
+  const svgHeight = 58;
+  const minBarHeight = 5;
   const ftpY =
     svgHeight -
     Math.max(minBarHeight, (ftpWatts / ceilingWatts) * (svgHeight - 6));
@@ -52,7 +59,7 @@ export function PowerPreviewChart({
       <svg
         viewBox={`0 0 ${svgWidth} ${svgHeight}`}
         preserveAspectRatio="none"
-        className="h-[52px] w-full"
+        className="h-[58px] w-full"
         role="img"
       >
         <rect x={0} y={svgHeight - 1} width={svgWidth} height={1} fill="#1E293B" />
@@ -71,17 +78,15 @@ export function PowerPreviewChart({
         {blocks.map((block, idx) => {
           const x = (block.startSec / totalSec) * svgWidth;
           const rawWidth = (block.durationSec / totalSec) * svgWidth;
-          const width = Math.max(1.5, rawWidth - (blocks.length > 1 ? 0.8 : 0));
+          const width = Math.max(1.5, rawWidth - (blocks.length > 1 ? 0.55 : 0));
           const height = Math.max(
             minBarHeight,
             (block.watts / ceilingWatts) * (svgHeight - 6)
           );
           const y = svgHeight - height;
-          const fill = barFill(block.watts, ftpWatts, block.intensity);
+          const fill = barFill(block.watts, ftpWatts);
 
-          const mins = Math.round(block.durationSec / 60);
-          const durLabel =
-            mins >= 1 ? `${mins}m` : `${block.durationSec}s`;
+          const durLabel = formatPreviewDuration(block.durationSec);
           const wattLabel =
             block.lowWatts === block.highWatts
               ? `${block.lowWatts}W`

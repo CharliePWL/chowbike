@@ -109,7 +109,7 @@ export function parseDurationSeconds(text: string): number | null {
   }
 
   const msMatch = normalized.match(
-    /\b(\d+)\s*m(?:in(?:ute)?s?)?\s+(\d+)\s*s(?:ec(?:ond)?s?)?\b/
+    /\b(\d+)\s*m(?:in(?:ute)?s?)?\s*(\d+)\s*s(?:ec(?:ond)?s?)?\b/
   );
   if (msMatch) {
     const total = Number(msMatch[1]) * 60 + Number(msMatch[2]);
@@ -454,21 +454,181 @@ function parseInnerCycleParts(
   innerParts.forEach((part, idx) => {
     const sec = parseDurationSeconds(part);
     if (sec && sec > 0) {
-      const intensity: StepIntensity = idx === 0 ? 'active' : 'recovery';
+      const power = parsePowerWatts(
+        part,
+        idx === 0 ? fallbackZone : 'Recovery',
+        ftpWatts
+      );
+      const avgW = (power.lowWatts + power.highWatts) / 2;
+      const isRecoveryStep =
+        idx > 0 &&
+        (/\b(rest|rec|recovery|easy|spin|off)\b/i.test(part) ||
+          avgW < ftpWatts * 0.65);
+      const intensity: StepIntensity = isRecoveryStep ? 'recovery' : 'active';
       steps.push({
         type: 'step',
         name: intensity === 'active' ? 'Work' : 'Recovery',
         durationSeconds: sec,
         intensity,
-        power: parsePowerWatts(
-          part,
-          idx === 0 ? fallbackZone : 'Recovery',
-          ftpWatts
-        ),
+        power,
       });
     }
   });
   return steps;
+}
+
+/**
+ * Parses warmup/cooldown phrases, including warmup clauses that contain embedded openers
+ * like "15min warmup at 150-190W with 3x30s openers at 280W".
+ */
+function parseWarmupOrCooldownLine(
+  line: string,
+  ftpWatts: number
+): FitPlanItem[] | null {
+  const lower = line.toLowerCase();
+  if (
+    !/^\s*(?:easy|progressive)?\s*(?:\d|\b(?:warmup|warm-up|warm up|cooldown|cool-down|cool down)\b)/i.test(
+      lower
+    ) ||
+    !/\b(warmup|warm-up|warm up|cooldown|cool-down|cool down)\b/i.test(lower)
+  ) {
+    return null;
+  }
+
+  const isCooldown = /\b(cooldown|cool-down|cool down)\b/i.test(lower);
+  const splitIdx = line.search(/\b(?:with|including)\b/i);
+  const baseClause = splitIdx > 0 ? line.slice(0, splitIdx).trim() : line;
+  const tailClause =
+    splitIdx > 0
+      ? line.slice(splitIdx).replace(/^(?:with|including)\b\s*/i, '').trim()
+      : '';
+
+  const baseDuration =
+    parseDurationSeconds(baseClause) ?? parseDurationSeconds(line);
+  if (!baseDuration || baseDuration <= 0) return null;
+
+  const basePower = parsePowerWatts(
+    baseClause,
+    isCooldown ? 'Recovery' : 'Z2',
+    ftpWatts
+  );
+
+  // If warmup has openers/accelerations (e.g. "3x30s openers at 280W"), carve them out visibly
+  if (!isCooldown && tailClause) {
+    const openerMatch = tailClause.match(/^(\d+)\s*[x×]\s*(.+)$/i);
+    if (openerMatch) {
+      const reps = Number(openerMatch[1]);
+      const openerBody = openerMatch[2];
+      const workSec = parseDurationSeconds(openerBody);
+      if (reps > 0 && workSec && workSec > 0) {
+        const workPower = parsePowerWatts(openerBody, 'VO2max', ftpWatts);
+        const recSec = Math.max(30, workSec);
+        const openersTotalSec = reps * (workSec + recSec);
+        const leadWarmupSec = Math.max(0, baseDuration - openersTotalSec);
+
+        const result: FitPlanItem[] = [];
+        if (leadWarmupSec >= 60) {
+          result.push({
+            type: 'step',
+            name: 'Warmup',
+            durationSeconds: leadWarmupSec,
+            intensity: 'warmup',
+            power: basePower,
+          });
+        }
+        result.push({
+          type: 'repeat',
+          repeatCount: reps,
+          items: [
+            {
+              type: 'step',
+              name: 'Opener',
+              durationSeconds: workSec,
+              intensity: 'active',
+              power: workPower,
+            },
+            {
+              type: 'step',
+              name: 'Opener Spin',
+              durationSeconds: recSec,
+              intensity: 'warmup',
+              power: basePower,
+            },
+          ],
+        });
+        return result;
+      }
+    }
+  }
+
+  return [
+    {
+      type: 'step',
+      name: isCooldown ? 'Cooldown' : 'Warmup',
+      durationSeconds: baseDuration,
+      intensity: isCooldown ? 'cooldown' : 'warmup',
+      power: basePower,
+    },
+  ];
+}
+
+/**
+ * Parses multi-set blocks such as:
+ * - "2 sets of 3x3min at 250-260W with 3min rest at 140W between reps, and 10min Z2 spinning at 170W between sets"
+ * - "2 sets of (3x3m at 330W with 3m rest at 150W), with 15m easy ERG spinning at 170W between sets"
+ */
+function parseMultiSetLine(
+  line: string,
+  fallbackZone: string,
+  ftpWatts: number
+): FitPlanItem[] | null {
+  const multiSetMatch = line.match(/^(\d+)\s*sets?\s+of\s+(.+)$/i);
+  if (!multiSetMatch) return null;
+
+  const sets = Number(multiSetMatch[1]);
+  if (!Number.isFinite(sets) || sets <= 0) return null;
+
+  let innerSpec = multiSetMatch[2].trim();
+  let betweenStep: FitStep | null = null;
+
+  // Separate optional "... between sets" recovery clause at the tail
+  const betweenSetsMatch = innerSpec.match(
+    /^(.*?)(?:[,;]\s*(?:and\s+|with\s+)?|\s+(?:and|with)\s+)([^,;]*\bbetween\s+(?:the\s+)?sets\b.*)$/i
+  );
+  if (betweenSetsMatch) {
+    innerSpec = betweenSetsMatch[1].trim();
+    const betweenClause = betweenSetsMatch[2].trim();
+    const betweenSec = parseDurationSeconds(betweenClause);
+    if (betweenSec && betweenSec > 0) {
+      betweenStep = {
+        type: 'step',
+        name: 'Set Rest',
+        durationSeconds: betweenSec,
+        intensity: 'recovery',
+        power: parsePowerWatts(betweenClause, 'Recovery', ftpWatts),
+      };
+    }
+  }
+
+  // Strip outer matching parentheses around innerSpec like "(3x3m at 330W with 3m rest at 150W)"
+  if (innerSpec.startsWith('(') && innerSpec.endsWith(')')) {
+    innerSpec = innerSpec.slice(1, -1).trim();
+  }
+
+  const innerItems = parseLine(innerSpec, fallbackZone, ftpWatts);
+  if (innerItems.length === 0) return null;
+
+  if (sets > 1 && !betweenStep) {
+    betweenStep = {
+      type: 'step',
+      name: 'Set Rest',
+      durationSeconds: 300,
+      intensity: 'recovery',
+      power: zoneToWatts(1, ftpWatts),
+    };
+  }
+
+  return buildSetsWithBetweenRest(sets, innerItems, betweenStep);
 }
 
 function parseLine(
@@ -483,36 +643,51 @@ function parseLine(
     .trim();
   if (!line) return [];
 
-  const lower = line.toLowerCase();
+  // 1. Warmup / Cooldown (including warmup with embedded openers)
+  const wuCd = parseWarmupOrCooldownLine(line, ftpWatts);
+  if (wuCd && wuCd.length > 0) {
+    return wuCd;
+  }
 
-  // Warmup / Cooldown (only when the clause itself is primarily a warmup or cooldown, not a full workout paragraph)
-  if (
-    /^\s*(?:easy\s+)?(?:\d|\b(?:warmup|warm-up|warm up|cooldown|cool-down|cool down)\b)/i.test(
-      lower
-    ) &&
-    /\b(warmup|warm-up|warm up|cooldown|cool-down|cool down)\b/i.test(lower) &&
-    !/\d+\s*[x×]\s*\d+/i.test(lower)
-  ) {
-    const idx = line.search(/\b(with|including)\b/i);
-    const clean = idx > 0 ? line.slice(0, idx).trim() : line;
-    const duration = parseDurationSeconds(clean) ?? parseDurationSeconds(line);
-    if (duration && duration > 0) {
-      const intensity: StepIntensity = /\b(cooldown|cool-down|cool down)\b/i.test(lower)
-        ? 'cooldown'
-        : 'warmup';
-      return [
-        {
-          type: 'step',
-          name: intensity === 'cooldown' ? 'Cooldown' : 'Warmup',
-          durationSeconds: duration,
-          intensity,
-          power: parsePowerWatts(
-            clean,
-            intensity === 'warmup' ? 'Z2' : 'Recovery',
-            ftpWatts
-          ),
-        },
-      ];
+  // 2. Multi-set blocks: "2 sets of 3x3min ... between reps, and 10min Z2 spinning ... between sets"
+  const multiSetItems = parseMultiSetLine(line, fallbackZone, ftpWatts);
+  if (multiSetItems && multiSetItems.length > 0) {
+    return multiSetItems;
+  }
+
+  // 3. Compound reps without parens, e.g.:
+  // "4x4min hard-start VO2 intervals consisting of 45s at 380W into 3min15s holding 330W, with 4min easy recovery at 150W between reps"
+  const compoundRepeatMatch = line.match(
+    /^(\d+)\s*[x×]\s*[^,;]*?\b(?:consisting\s+of|structured\s+as|as)\s+(.+)$/i
+  );
+  if (compoundRepeatMatch && !/cycles?\s+of/i.test(line)) {
+    const reps = Number(compoundRepeatMatch[1]);
+    let specBody = compoundRepeatMatch[2]
+      .replace(/\s*\bbetween\s+(?:reps|intervals|efforts)\b\s*$/i, '')
+      .trim();
+    let recClause = '';
+    const recSplit = specBody.match(
+      /^(.*?)(?:[,;]\s*(?:with\s+)?|\s+with\s+)([^,;]*(?:rest|rec|recovery|easy)[^,;]*)$/i
+    );
+    if (recSplit) {
+      specBody = recSplit[1].trim();
+      recClause = recSplit[2].trim();
+    }
+
+    const workParts = parseInnerCycleParts(specBody, fallbackZone, ftpWatts);
+    if (reps > 0 && workParts.length > 0) {
+      const recSec = recClause ? parseDurationSeconds(recClause) : null;
+      const betweenStep: FitStep | null =
+        recSec && recSec > 0
+          ? {
+              type: 'step',
+              name: 'Recovery',
+              durationSeconds: recSec,
+              intensity: 'recovery',
+              power: parsePowerWatts(recClause, 'Recovery', ftpWatts),
+            }
+          : null;
+      return buildSetsWithBetweenRest(reps, workParts, betweenStep);
     }
   }
 
@@ -594,11 +769,13 @@ function parseLine(
     }
   }
 
-  // Standard repeat: "2x20' 320-340W (15m rest)" or "3x8m at 380W with 4m recovery"
+  // Standard repeat: "2x20' 320-340W (15m rest)" or "3x8m at 380W with 4m recovery between reps"
   const repeatMatch = line.match(/^(\d+)\s*[x×]\s*(.+)$/i);
   if (repeatMatch) {
     const repeatCount = Number(repeatMatch[1]);
-    const body = repeatMatch[2].trim();
+    const body = repeatMatch[2]
+      .replace(/\s*\bbetween\s+(?:reps|intervals|efforts|each)\b\s*$/i, '')
+      .trim();
     if (repeatCount > 0) {
       let mainText = body;
       let recoveryText: string | null = null;
@@ -731,9 +908,11 @@ export function parseWorkoutToFitPlan(
   const rawText = (workout.intervals ?? '').trim();
 
   if (rawText.length > 0) {
-    // Split on newlines, semicolons, or sentence boundaries (periods not inside decimals like 1.5h)
+    // Split on newlines, semicolons, sentence periods, or comma before main set / cooldown
     const lines = rawText
-      .split(/\r?\n|;|(?<!\d)\.\s+|\.(?=$)/)
+      .split(
+        /\r?\n|;|(?<!\d)\.\s+|\.(?=$)|,\s*(?=(?:main\s*set\s*:|\d+\s*(?:m|min|minutes?|h)\s+(?:cool-?down|cooldown)))/i
+      )
       .map((l) => l.trim())
       .filter(Boolean);
 
