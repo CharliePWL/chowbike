@@ -1,8 +1,5 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { Type, type Schema } from '@google/genai';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { addDays } from '@/lib/dates';
 import type {
   AthleteProfile,
   EstimatedPowerCurve,
@@ -33,10 +30,15 @@ export const DAY_ITEM_SCHEMA: Schema = {
       format: 'enum',
       enum: ALLOWED_ZONES,
     },
-    coach_description: {
+    intervals: {
       type: Type.STRING,
       description:
-        'Concise coach-style text using ABSOLUTE WATTS derived from estimated_ftp_watts (NEVER %FTP). Examples: "3h with 2x20\' 320-340W, 15min rest", "2 sets of 3x2min at 500-520W with 3min rest", "2h30 endurance ride with 1x8min uphill maximum at 405W". For rest: "Rest day · off the bike".',
+        'Concise coach-style prescription using ABSOLUTE WATTS calibrated to the athlete profile & power curve (NEVER %FTP). Examples: "3h with 2x20\' 320-340W, 15min rest", "2 sets of 3x2min at 500-520W with 3min rest", "2h30 endurance ride with 1x8min uphill maximum at 405W". For rest: "Rest day · off the bike".',
+    },
+    notes: {
+      type: Type.STRING,
+      description:
+        'Concise 1-sentence coach attribution & execution/fueling rationale (e.g. "[Craig + Michel] Solo torque-tempo anchor; 55-65rpm; 60g carbs/h." or "[Nathan] Protected sleep & glycogen reset.").',
     },
   },
   required: [
@@ -44,7 +46,8 @@ export const DAY_ITEM_SCHEMA: Schema = {
     'title',
     'duration_minutes',
     'zone',
-    'coach_description',
+    'intervals',
+    'notes',
   ],
 };
 
@@ -168,7 +171,9 @@ export interface GeneratedDayItem {
   title: string;
   duration_minutes: number;
   zone: string;
-  coach_description: string;
+  intervals?: string;
+  coach_description?: string;
+  notes?: string | null;
 }
 
 export function normalizeZone(
@@ -189,82 +194,6 @@ export function formatUnavailableDays(days: Set<number>): string {
     .sort((a, b) => a - b)
     .map((d) => `${d} (${names[d - 1]})`)
     .join(', ');
-}
-
-export async function loadCoachContext(
-  supabase: SupabaseClient,
-  userId: string,
-  referenceWeekStart: string
-) {
-  const [
-    coachProfile,
-    trainingRules,
-    stapleWorkoutsRaw,
-    profileRes,
-    eventsRes,
-    recentWeeksRes,
-  ] = await Promise.all([
-    fs.readFile(path.join(process.cwd(), 'coach_profile.md'), 'utf8'),
-    fs.readFile(path.join(process.cwd(), 'training_rules.md'), 'utf8'),
-    fs.readFile(
-      path.join(process.cwd(), 'staple_cycling_workouts.json'),
-      'utf8'
-    ),
-    supabase
-      .from('athlete_profile')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle(),
-    supabase
-      .from('target_events')
-      .select('name, event_date, priority, event_type, notes')
-      .gte('event_date', referenceWeekStart)
-      .order('event_date', { ascending: true })
-      .limit(10),
-    supabase
-      .from('training_weeks')
-      .select('id, week_start, title, focus')
-      .gte('week_start', addDays(referenceWeekStart, -28))
-      .lt('week_start', referenceWeekStart)
-      .order('week_start', { ascending: true }),
-  ]);
-
-  const profileRow = (profileRes.data as AthleteProfile | null) ?? null;
-  const recentWeeks = recentWeeksRes.data ?? [];
-
-  let completedHistory: Array<Record<string, unknown>> = [];
-  if (recentWeeks.length > 0) {
-    const weekIds = recentWeeks.map((w) => w.id);
-    const { data: completedRows } = await supabase
-      .from('workouts')
-      .select(
-        'week_id, day_of_week, title, duration_minutes, zone, intervals, notes, completed_at'
-      )
-      .in('week_id', weekIds)
-      .eq('completed', true)
-      .order('day_of_week', { ascending: true });
-
-    const weekMap = new Map(recentWeeks.map((w) => [w.id, w]));
-    completedHistory = (completedRows ?? []).map((row) => ({
-      week_start: weekMap.get(row.week_id)?.week_start ?? null,
-      day_of_week: row.day_of_week,
-      title: row.title,
-      duration_minutes: row.duration_minutes,
-      zone: row.zone,
-      description: row.intervals,
-      athlete_notes: row.notes,
-    }));
-  }
-
-  return {
-    coachProfile,
-    trainingRules,
-    stapleWorkoutsRaw,
-    profileRow,
-    currentFtp: profileRow?.ai_estimated_ftp ?? 365,
-    upcomingEvents: eventsRes.data ?? [],
-    completedHistory,
-  };
 }
 
 export async function updateEstimatedFtp(params: {
@@ -313,6 +242,7 @@ export async function persistGeneratedWeek(params: {
   weekStart: string;
   title: string;
   focus: string;
+  notes?: string | null;
   blockId: string;
   blockName: string;
   blockWeek: number;
@@ -327,6 +257,7 @@ export async function persistGeneratedWeek(params: {
     weekStart,
     title,
     focus,
+    notes = null,
     blockId,
     blockName,
     blockWeek,
@@ -343,9 +274,11 @@ export async function persistGeneratedWeek(params: {
     .eq('week_start', weekStart)
     .maybeSingle();
 
+  const cleanNotes = notes?.trim() || null;
   const richFields = {
     title,
     focus,
+    notes: cleanNotes,
     environment,
     block_id: blockId,
     block_name: blockName,
@@ -366,7 +299,7 @@ export async function persistGeneratedWeek(params: {
     if (updErr) {
       const { data: fb, error: fbErr } = await supabase
         .from('training_weeks')
-        .update({ title, focus })
+        .update({ title, focus, notes: cleanNotes })
         .eq('id', existingWeek.id)
         .select('*')
         .single();
@@ -391,7 +324,7 @@ export async function persistGeneratedWeek(params: {
     if (insErr) {
       const { data: fb, error: fbErr } = await supabase
         .from('training_weeks')
-        .insert({ week_start: weekStart, title, focus })
+        .insert({ week_start: weekStart, title, focus, notes: cleanNotes })
         .select('*')
         .single();
       if (fbErr) throw new Error(fbErr.message);
@@ -426,7 +359,7 @@ export async function persistGeneratedWeek(params: {
         intervals: 'Rest day · off the bike',
         environment,
         completed: false,
-        notes: null,
+        notes: 'Unavailable day · protected rest (#2 Nathan schedule guardrail).',
         completed_at: null,
       };
     }
@@ -443,7 +376,7 @@ export async function persistGeneratedWeek(params: {
         intervals: 'Rest day · off the bike',
         environment,
         completed: false,
-        notes: null,
+        notes: 'Scheduled rest day (#2 Nathan recovery reset).',
         completed_at: null,
       };
     }
@@ -453,6 +386,10 @@ export async function persistGeneratedWeek(params: {
       Math.round(Number(raw.duration_minutes) || 0)
     );
     const zone = normalizeZone(raw.zone ?? 'Z2', durationMinutes);
+    const cleanIntervals =
+      raw.intervals?.trim() ||
+      raw.coach_description?.trim() ||
+      (zone === 'Rest' ? 'Rest day · off the bike' : null);
 
     return {
       week_id: savedWeek.id,
@@ -463,12 +400,10 @@ export async function persistGeneratedWeek(params: {
         (zone === 'Rest' ? 'Rest Day' : 'Endurance Ride'),
       duration_minutes: zone === 'Rest' ? 0 : durationMinutes,
       zone,
-      intervals:
-        raw.coach_description?.trim() ||
-        (zone === 'Rest' ? 'Rest day · off the bike' : null),
+      intervals: cleanIntervals,
       environment,
       completed: false,
-      notes: null,
+      notes: raw.notes?.trim() || null,
       completed_at: null,
     };
   });

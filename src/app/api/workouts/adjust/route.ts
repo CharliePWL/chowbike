@@ -1,21 +1,14 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
+import { normalizeZone } from '@/lib/ai/blockHelpers';
+import { formatGeminiError } from '@/lib/ai/gemini';
 import {
-  DAY_ITEM_SCHEMA,
-  formatEstimatedPowerCurvePromptSection,
-  normalizeZone,
-  type GeneratedDayItem,
-} from '@/lib/ai/blockHelpers';
-import { formatGeminiError, generateStructuredJson } from '@/lib/ai/gemini';
-import {
-  fetchIntervalsPowerCurves,
-  formatIntervalsPowerCurveSection,
-} from '@/lib/intervals/client';
+  generateAdjustedWorkout,
+  loadWikiCoachingContext,
+} from '@/lib/ai/generator';
 import { isAllowedEmail } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
-import { DAYS_OF_WEEK, type Workout } from '@/types/training';
+import type { TrainingWeek, Workout } from '@/types/training';
 
 export const maxDuration = 60;
 
@@ -23,6 +16,7 @@ interface AdjustWorkoutBody {
   workoutId?: string;
   instruction?: string;
   environment?: 'indoor' | 'outdoor';
+  thinkingMode?: 'low' | 'high';
 }
 
 export async function POST(request: Request) {
@@ -48,6 +42,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as AdjustWorkoutBody;
     const workoutId = body.workoutId?.trim();
     const environment = body.environment === 'indoor' ? 'indoor' : 'outdoor';
+    const thinkingMode = body.thinkingMode === 'high' ? 'high' : 'low';
     const rawInstruction = body.instruction?.trim() ?? '';
 
     if (!workoutId) {
@@ -57,7 +52,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Load target workout
     const { data: targetData, error: targetErr } = await supabase
       .from('workouts')
       .select('*')
@@ -87,15 +81,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Load week metadata, full week workouts, profile, Intervals PDC, and coach philosophy
-    const [
-      { data: weekData },
-      { data: weekWorkouts },
-      { data: profileData },
-      coachProfile,
-      trainingRules,
-      powerCurvesResult,
-    ] = await Promise.all([
+    const [{ data: weekData }, { data: weekWorkouts }] = await Promise.all([
       supabase
         .from('training_weeks')
         .select('*')
@@ -107,83 +93,29 @@ export async function POST(request: Request) {
         .eq('week_id', targetWorkout.week_id)
         .order('day_of_week', { ascending: true })
         .order('sort_order', { ascending: true }),
-      supabase
-        .from('athlete_profile')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle(),
-      fs.readFile(path.join(process.cwd(), 'coach_profile.md'), 'utf8'),
-      fs.readFile(path.join(process.cwd(), 'training_rules.md'), 'utf8'),
-      fetchIntervalsPowerCurves(),
     ]);
 
-    const ftpWatts = profileData?.ai_estimated_ftp ?? 365;
-    const targetDayMeta = DAYS_OF_WEEK.find(
-      (d) => d.day === targetWorkout.day_of_week
-    );
+    const referenceWeekStart =
+      (weekData as TrainingWeek | null)?.week_start ??
+      new Date().toISOString().slice(0, 10);
 
-    const weekContext = ((weekWorkouts as Workout[] | null) ?? []).map((w) => {
-      const dayLabel =
-        DAYS_OF_WEEK.find((d) => d.day === w.day_of_week)?.short ??
-        `Day ${w.day_of_week}`;
-      return {
-        is_target_day: w.id === targetWorkout.id,
-        day: `${dayLabel} (${w.day_of_week})`,
-        title: w.title,
-        duration_minutes: w.duration_minutes,
-        zone: w.zone,
-        description: w.intervals,
-        completed: w.completed,
-        notes: w.notes,
-      };
+    const ctx = await loadWikiCoachingContext({
+      supabase,
+      userId: user.id,
+      referenceWeekStart,
+      activeBlockId: (weekData as TrainingWeek | null)?.block_id ?? null,
     });
 
-    const prompt = `You are this cyclist's head coach. Adjust ONLY ONE day's workout based on the athlete's request while keeping it coherent with the rest of this week's schedule, easy-day discipline, and recovery between hard days (treating time-in-zone ranges as loose directional guidelines without trimming top-end intervals).
-
-=== TRAINING_LOGIC_AND_PERIODIZATION_RULES ===
-${trainingRules}
-
-=== COACH_PROFILE ===
-${coachProfile}
-
-=== ATHLETE_FTP_&_ESTIMATED_POWER_CURVE ===
-- Current AI-Estimated FTP: ${ftpWatts} W
-- Weight: ${profileData?.weight_kg ? `${profileData.weight_kg} kg` : 'Not specified'}
-- AI-Estimated Power Curve (5s / 1m / 5m / 20m / 60m):
-${formatEstimatedPowerCurvePromptSection(profileData?.estimated_power_curve, ftpWatts, profileData?.weight_kg)}
-
-=== INTERVALS_ICU_POWER_CURVE_AND_FRACTIONAL_UTILIZATION ===
-${formatIntervalsPowerCurveSection(powerCurvesResult, ftpWatts, profileData?.weight_kg)}
-
-=== THIS_WEEK_CONTEXT ===
-- Week Title: ${weekData?.title ?? 'Training Week'}
-- Week Focus: ${weekData?.focus ?? 'Not specified'}
-- Full Week Schedule:
-${JSON.stringify(weekContext, null, 2)}
-
-=== TARGET_DAY_TO_REPLACE ===
-- Day: ${targetDayMeta?.full ?? `Day ${targetWorkout.day_of_week}`} (day_of_week = ${targetWorkout.day_of_week})
-- Original Title: ${targetWorkout.title}
-- Original Duration: ${targetWorkout.duration_minutes} minutes
-- Original Zone: ${targetWorkout.zone}
-- Original Description: ${targetWorkout.intervals ?? 'None'}
-
-=== ATHLETE_REQUEST ===
-- Target Environment: ${environment.toUpperCase()}
-- Request: "${instruction}"
-
-=== STRICT OUTPUT RULES ===
-1. Return a single JSON object matching the schema for day_of_week = ${targetWorkout.day_of_week}.
-2. Follow the athlete's constraint/request strictly (e.g., time cap, fatigue swap to Z2/Recovery, or rest day).
-3. ${environment === 'indoor' ? 'INDOOR ERG MODE OVERRIDE: Scale down total duration appropriately for an indoor trainer (typically 45-90m), remove all outdoor/uphill/terrain cues, and format intervals cleanly for ERG mode with steady target Watts and clear recovery blocks.' : 'OUTDOOR MODE: Keep outdoor road/uphill cues appropriate to the request.'}
-4. NEVER write "%FTP" or "% FTP" anywhere. Use ABSOLUTE WATTS derived from the athlete's AI-Estimated Power Curve (anchoring short sprint/anaerobic intervals to 5s/1m, VO2max efforts to 5m, and threshold efforts to 20m/60m/FTP) rather than generic %FTP formulas, written in clean coach-style text (e.g., "60m easy Zone 2 @ 205-245W", "60m with 3x8' 345-365W, 4min rest", or "Rest day · off the bike").`;
-
-    const adjusted = await generateStructuredJson<GeneratedDayItem>(
+    const adjusted = await generateAdjustedWorkout({
       apiKey,
-      prompt,
-      DAY_ITEM_SCHEMA,
-      0.3
-    );
+      ctx,
+      weekData: (weekData as Partial<TrainingWeek> | null) ?? null,
+      weekWorkouts: (weekWorkouts as Workout[] | null) ?? [],
+      targetWorkout,
+      instruction,
+      environment,
+      thinkingMode,
+    });
 
     const durationMinutes = Math.max(
       0,
@@ -193,9 +125,11 @@ ${JSON.stringify(weekContext, null, 2)}
     const cleanTitle =
       adjusted.title?.trim() ||
       (zone === 'Rest' ? 'Rest Day' : targetWorkout.title);
-    const cleanDescription =
+    const cleanIntervals =
+      adjusted.intervals?.trim() ||
       adjusted.coach_description?.trim() ||
       (zone === 'Rest' ? 'Rest day · off the bike' : null);
+    const cleanNotes = adjusted.notes?.trim() || null;
 
     const { data: updated, error: updateErr } = await supabase
       .from('workouts')
@@ -203,7 +137,8 @@ ${JSON.stringify(weekContext, null, 2)}
         title: cleanTitle,
         duration_minutes: zone === 'Rest' ? 0 : durationMinutes,
         zone,
-        intervals: cleanDescription,
+        intervals: cleanIntervals,
+        notes: cleanNotes,
         environment,
       })
       .eq('id', targetWorkout.id)

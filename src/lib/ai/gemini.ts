@@ -3,8 +3,8 @@ import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai';
 export type AiThinkingMode = 'low' | 'high';
 
 const MODEL_FALLBACK_CHAIN = [
-  'gemini-3.8-flash',
   'gemini-3.6-flash',
+  'gemini-3.8-flash',
   'gemini-3.1-flash-lite',
 ] as const;
 
