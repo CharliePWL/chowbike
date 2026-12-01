@@ -2,7 +2,9 @@ import { Type, type Schema } from '@google/genai';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AthleteProfile,
+  BlockPhaseStep,
   EstimatedPowerCurve,
+  TrainingBlock,
   TrainingWeek,
   TrainingZone,
   Workout,
@@ -196,6 +198,123 @@ export function formatUnavailableDays(days: Set<number>): string {
     .join(', ');
 }
 
+export function normalizeBlockTotalWeeks(
+  rawWeeks: unknown,
+  fallback = 4
+): number {
+  const parsed = Number(rawWeeks);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.max(2, Math.min(8, Math.round(parsed)));
+}
+
+export function normalizePhaseOutline(
+  rawOutline: BlockPhaseStep[] | undefined | null,
+  totalWeeks: number,
+  fallbackFocus?: string
+): BlockPhaseStep[] {
+  return Array.from({ length: totalWeeks }, (_, idx) => {
+    const wkNum = idx + 1;
+    const found =
+      rawOutline?.find((p) => p.week === wkNum) ?? rawOutline?.[idx];
+    return {
+      week: wkNum,
+      phase:
+        found?.phase?.trim() ||
+        (wkNum === totalWeeks ? 'Recovery' : wkNum === 1 ? 'Build' : 'Overload'),
+      focus:
+        found?.focus?.trim() ||
+        fallbackFocus ||
+        'Progressive aerobic & threshold development',
+    };
+  });
+}
+
+/**
+ * Resolves stored block default_hours from explicit cap, AI recommendation, or summed days.
+ */
+export function resolveWeeklyHours(params: {
+  availableHoursCap?: number | null;
+  recommendedWeeklyHours?: number | null;
+  days?: GeneratedDayItem[];
+  fallbackHours?: number;
+}): number {
+  const {
+    availableHoursCap,
+    recommendedWeeklyHours,
+    days = [],
+    fallbackHours = 12,
+  } = params;
+
+  const summedMinutes = days.reduce(
+    (sum, d) => sum + Math.max(0, Number(d.duration_minutes) || 0),
+    0
+  );
+  const rawHours =
+    availableHoursCap ??
+    (summedMinutes > 0
+      ? summedMinutes / 60
+      : recommendedWeeklyHours ?? fallbackHours);
+
+  const rounded = Math.round(Number(rawHours) * 2) / 2;
+  return Math.max(2, Math.min(35, Number.isFinite(rounded) ? rounded : fallbackHours));
+}
+
+/**
+ * Completes any prior active training blocks and creates a new active block.
+ */
+export async function createActiveTrainingBlock(params: {
+  supabase: SupabaseClient;
+  userId: string;
+  name: string;
+  goal: string | null;
+  startWeek: string;
+  totalWeeks: number;
+  phaseOutline: BlockPhaseStep[];
+  defaultHours: number;
+  unavailableDays: number[];
+}): Promise<TrainingBlock> {
+  const {
+    supabase,
+    userId,
+    name,
+    goal,
+    startWeek,
+    totalWeeks,
+    phaseOutline,
+    defaultHours,
+    unavailableDays,
+  } = params;
+
+  await supabase
+    .from('training_blocks')
+    .update({ status: 'completed' })
+    .eq('user_id', userId)
+    .eq('status', 'active');
+
+  const { data: createdBlock, error: blockErr } = await supabase
+    .from('training_blocks')
+    .insert({
+      user_id: userId,
+      name,
+      goal,
+      start_week: startWeek,
+      total_weeks: totalWeeks,
+      current_week: 1,
+      phase_outline: phaseOutline,
+      default_hours: defaultHours,
+      unavailable_days: unavailableDays,
+      status: 'active',
+    })
+    .select('*')
+    .single();
+
+  if (blockErr) {
+    throw new Error(blockErr.message);
+  }
+
+  return createdBlock as TrainingBlock;
+}
+
 export async function updateEstimatedFtp(params: {
   supabase: SupabaseClient;
   userId: string;
@@ -386,19 +505,17 @@ export async function persistGeneratedWeek(params: {
       Math.round(Number(raw.duration_minutes) || 0)
     );
     const zone = normalizeZone(raw.zone ?? 'Z2', durationMinutes);
-    const cleanIntervals =
-      raw.intervals?.trim() ||
-      raw.coach_description?.trim() ||
-      (zone === 'Rest' ? 'Rest day · off the bike' : null);
+    const isRest = zone === 'Rest';
+    const cleanIntervals = isRest
+      ? 'Rest day · off the bike'
+      : raw.intervals?.trim() || raw.coach_description?.trim() || null;
 
     return {
       week_id: savedWeek.id,
       day_of_week: day,
       sort_order: 0,
-      title:
-        raw.title?.trim() ||
-        (zone === 'Rest' ? 'Rest Day' : 'Endurance Ride'),
-      duration_minutes: zone === 'Rest' ? 0 : durationMinutes,
+      title: isRest ? 'Rest Day' : raw.title?.trim() || 'Endurance Ride',
+      duration_minutes: isRest ? 0 : durationMinutes,
       zone,
       intervals: cleanIntervals,
       environment,

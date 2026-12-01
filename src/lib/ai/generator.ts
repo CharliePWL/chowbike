@@ -82,6 +82,8 @@ export interface StartBlockGenerationResult {
   ftp_rationale: string;
   estimated_power_curve: Partial<EstimatedPowerCurve>;
   block_name: string;
+  total_weeks: number;
+  recommended_weekly_hours: number;
   phase_outline: BlockPhaseStep[];
   week_focus: string;
   week_notes: string;
@@ -92,10 +94,33 @@ export interface NextWeekGenerationResult {
   estimated_ftp_watts: number;
   ftp_rationale: string;
   estimated_power_curve: Partial<EstimatedPowerCurve>;
+  recommended_weekly_hours: number;
+  week_phase: string;
+  should_start_new_block: boolean;
+  new_block_name?: string;
+  new_block_total_weeks?: number;
+  new_block_phase_outline?: BlockPhaseStep[];
   adapted_focus: string;
   week_notes: string;
   days: GeneratedDayItem[];
 }
+
+const PHASE_OUTLINE_ITEM_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    week: { type: Type.INTEGER },
+    phase: {
+      type: Type.STRING,
+      description:
+        'Single-word phase label: Base, Build, Overload, Peak, Taper, or Recovery.',
+    },
+    focus: {
+      type: Type.STRING,
+      description: 'Brief 1-line focus for this week.',
+    },
+  },
+  required: ['week', 'phase', 'focus'],
+};
 
 const START_BLOCK_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -112,27 +137,22 @@ const START_BLOCK_SCHEMA: Schema = {
     block_name: {
       type: Type.STRING,
       description:
-        'Short descriptive block name, e.g. "Build Block" or "Classics Durability Block".',
+        'Short descriptive block name reflecting the wiki-selected focus, e.g. "Build Block" or "Classics Durability Block".',
+    },
+    total_weeks: {
+      type: Type.INTEGER,
+      description:
+        'Total number of weeks in this block (integer 2 to 6) decided from Chow Brain periodization, race timeline, and athlete readiness.',
+    },
+    recommended_weekly_hours: {
+      type: Type.NUMBER,
+      description:
+        'Target weekly training hours decided from Chow Brain wiki & readiness (or matching the time-crunch cap when provided).',
     },
     phase_outline: {
       type: Type.ARRAY,
-      description: 'High-level phase outline for each week in the block.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          week: { type: Type.INTEGER },
-          phase: {
-            type: Type.STRING,
-            description:
-              'Single-word phase label: Base, Build, Overload, Peak, Taper, or Recovery.',
-          },
-          focus: {
-            type: Type.STRING,
-            description: 'Brief 1-line focus for this week.',
-          },
-        },
-        required: ['week', 'phase', 'focus'],
-      },
+      description: 'High-level phase outline for each week in the block (length must equal total_weeks).',
+      items: PHASE_OUTLINE_ITEM_SCHEMA,
     },
     week_focus: {
       type: Type.STRING,
@@ -154,6 +174,8 @@ const START_BLOCK_SCHEMA: Schema = {
     'ftp_rationale',
     'estimated_power_curve',
     'block_name',
+    'total_weeks',
+    'recommended_weekly_hours',
     'phase_outline',
     'week_focus',
     'week_notes',
@@ -173,15 +195,43 @@ const NEXT_WEEK_SCHEMA: Schema = {
       description: 'Short 1-sentence rationale for the updated FTP estimate.',
     },
     estimated_power_curve: ESTIMATED_POWER_CURVE_SCHEMA,
+    recommended_weekly_hours: {
+      type: Type.NUMBER,
+      description:
+        'Target weekly training hours evaluated fresh from Chow Brain for this week (or <= manual time-crunch cap if set).',
+    },
+    week_phase: {
+      type: Type.STRING,
+      description:
+        'Single-word phase label chosen fresh for this week from wiki + live readiness: Base, Build, Overload, Peak, Taper, or Recovery.',
+    },
+    should_start_new_block: {
+      type: Type.BOOLEAN,
+      description:
+        'Set true if Chow Brain determines from fresh wiki + live data that a new training block should start this week (e.g. phase shift, race pivot, or recovery reset) instead of continuing the prior wave.',
+    },
+    new_block_name: {
+      type: Type.STRING,
+      description: 'Required when should_start_new_block is true: short name for the new block.',
+    },
+    new_block_total_weeks: {
+      type: Type.INTEGER,
+      description: 'Required when should_start_new_block is true: integer 2 to 6 weeks.',
+    },
+    new_block_phase_outline: {
+      type: Type.ARRAY,
+      description: 'Required when should_start_new_block is true: outline entries matching new_block_total_weeks.',
+      items: PHASE_OUTLINE_ITEM_SCHEMA,
+    },
     adapted_focus: {
       type: Type.STRING,
       description:
-        'Concise 1-line focus describing how this week adapts to prior execution and readiness.',
+        'Concise 1-line focus describing what this week targets based on fresh wiki + live data.',
     },
     week_notes: {
       type: Type.STRING,
       description:
-        'Concise 1-2 sentence Roundtable coach attribution & rationale explaining how #1 Craig, #2 Nathan, and Tier 3 specialists adapted this week.',
+        'Concise 1-2 sentence Roundtable coach attribution & rationale explaining how #1 Craig, #2 Nathan, and Tier 3 specialists designed this week.',
     },
     days: {
       type: Type.ARRAY,
@@ -193,6 +243,9 @@ const NEXT_WEEK_SCHEMA: Schema = {
     'estimated_ftp_watts',
     'ftp_rationale',
     'estimated_power_curve',
+    'recommended_weekly_hours',
+    'week_phase',
+    'should_start_new_block',
     'adapted_focus',
     'week_notes',
     'days',
@@ -224,8 +277,8 @@ function buildRoundtableGovernanceSection(): string {
      * Pro Cycling Reference Workouts: Unattributed %FTP interval templates ONLY—vet every selected template through #1 Craig and #2 Nathan and translate 100% into live calibrated absolute Watts.
 2. LIVE CHOWBIKE DATA IS GROUND TRUTH OVER HISTORICAL LOGS:
    - Static watt numbers or volume blocks inside historical wiki files (including 2025/2026 logs) MUST NEVER override live Supabase data.
-   - Always treat live athlete_profile (ai_estimated_ftp, estimated_power_curve, weight_kg, current_power_data), active training_blocks (default_hours, unavailable_days, phase_outline, goal), target_events, recent training_weeks/workouts (completion, load, notes), and Intervals.icu telemetry (rides, CTL/ATL/TSB/ramp rate, 42d/season PDC) as authoritative truth.
-   - Days marked unavailable in training_blocks/request MUST be Rest (duration_minutes=0, zone="Rest", intervals="Rest day · off the bike").
+   - Always treat live athlete_profile (ai_estimated_ftp, estimated_power_curve, weight_kg, current_power_data), live target_events, recent training_weeks/workouts (completion, load, notes), and Intervals.icu telemetry (rides, CTL/ATL/TSB/ramp rate, 42d/season PDC) as authoritative truth, evaluated fresh every generation against the compiled wiki.
+   - Never lock weekly hours or phase selection to stale Week-1 presets; always respect the current request's unavailable days (MUST be Rest: duration_minutes=0, zone="Rest", intervals="Rest day · off the bike") and optional hours cap if given.
 3. POWER CALIBRATION & INTERVAL FORMATTING:
    - Calibrate 5s/1m anaerobic efforts, 5m VO2max efforts, and 20m/60m/FTP efforts directly from live estimated_ftp_watts + estimated_power_curve + Intervals.icu PDC peaks and fractional utilization (if FTP/5m >= 80-82%, prioritize VO2max ceiling; if < 78%, prioritize Threshold/Sweet Spot durability).
    - NEVER write "%FTP" or "% FTP" anywhere. Express every session in clean, parser-friendly ABSOLUTE WATTS coach text in the "intervals" field (e.g. "20m warmup. Main set: 3x12m over-unders (2m at 320W / 1m at 260W) with 5m rest at 150W. 15m cooldown.", "3h endurance at 230-255W", or "Rest day · off the bike").
@@ -423,7 +476,7 @@ function buildLiveAthleteTelemetrySection(
 === STORED AI-ESTIMATED POWER CURVE ===
 ${formatEstimatedPowerCurvePromptSection(ctx.profileRow?.estimated_power_curve, ctx.currentFtp, ctx.profileRow?.weight_kg)}
 
-=== ACTIVE TRAINING_BLOCK (LIVE DATABASE) ===
+=== RECENT BLOCK CONTEXT (NON-BINDING HISTORY ONLY) ===
 ${
   effectiveBlock
     ? JSON.stringify(
@@ -431,11 +484,7 @@ ${
           name: effectiveBlock.name,
           goal: effectiveBlock.goal,
           start_week: effectiveBlock.start_week,
-          total_weeks: effectiveBlock.total_weeks,
           current_week: effectiveBlock.current_week,
-          phase_outline: effectiveBlock.phase_outline,
-          default_hours: effectiveBlock.default_hours,
-          unavailable_days: effectiveBlock.unavailable_days,
           status: effectiveBlock.status,
         },
         null,
@@ -460,6 +509,13 @@ ${formatIntervalsWellnessSection(ctx.wellnessResult)}
 ${formatIntervalsPowerCurveSection(ctx.powerCurvesResult, ctx.currentFtp, ctx.profileRow?.weight_kg)}`;
 }
 
+function buildHoursInstruction(availableHours?: number | null): string {
+  if (availableHours != null && Number.isFinite(availableHours)) {
+    return `- Available Hours Cap (TIME CRUNCH STRICT MAX): At most ${availableHours}h (~${Math.round(availableHours * 60)} min). Do NOT exceed ${availableHours}h total; reduce further if Recovery/Deload/Taper or fatigue demands. Set "recommended_weekly_hours" to your planned weekly total.`;
+  }
+  return `- Weekly Hours Mode: WIKI RECOMMENDED (AUTO) — No fixed hour cap was provided. Determine the optimal total weekly hours directly from the Chow Brain wiki (#1 Craig Digestible Training Load, #2 Nathan Cup-of-Water sustainability, phase wave progression), live athlete_profile (including recent training consistency/detraining), recent completion history, and Intervals.icu CTL/ATL/TSB/ramp rate. Return that target in "recommended_weekly_hours" (rounded to 0.5h) and match the 7 scheduled days to it.`;
+}
+
 /**
  * Generates a new multi-week block blueprint + Week 1 sessions via Chow Brain.
  */
@@ -467,10 +523,10 @@ export async function generateBlockStartWeek(params: {
   apiKey: string;
   ctx: WikiCoachingContext;
   startWeek: string;
-  totalWeeks: number;
-  availableHours: number;
+  totalWeeks?: number | null;
+  availableHours?: number | null;
   unavailableSet: Set<number>;
-  blockGoal: string;
+  blockGoal?: string;
   environment: WorkoutEnvironment;
   thinkingMode?: AiThinkingMode;
 }): Promise<StartBlockGenerationResult> {
@@ -478,15 +534,20 @@ export async function generateBlockStartWeek(params: {
     apiKey,
     ctx,
     startWeek,
-    totalWeeks,
-    availableHours,
+    totalWeeks = null,
+    availableHours = null,
     unavailableSet,
-    blockGoal,
+    blockGoal = '',
     environment,
     thinkingMode = 'low',
   } = params;
 
-  const prompt = `You are generating a ${totalWeeks}-week cycling training block blueprint starting Monday ${startWeek} AND ONLY Week 1's 7 daily sessions, running Chow Brain's 4-Stage Coaching Roundtable.
+  const lengthDirective =
+    totalWeeks != null && Number.isFinite(totalWeeks)
+      ? `- Block Length: ${totalWeeks} weeks (output ${totalWeeks} entries in "phase_outline" and set "total_weeks" = ${totalWeeks}).`
+      : `- Block Length & Type: DECIDED BY CHOW BRAIN WIKI — Choose the ideal block type/theme ("block_name") AND optimal block duration ("total_weeks", integer 2 to 6 weeks, typically 3–4 weeks per #1 Craig & #3 Lars wave cycles or aligned to upcoming A/B target_events) and output exact matching entries in "phase_outline".`;
+
+  const prompt = `You are designing a cycling training block blueprint starting Monday ${startWeek} AND ONLY Week 1's 7 daily sessions, running Chow Brain's 4-Stage Coaching Roundtable.
 
 === COMPILED CHOW BRAIN WIKI (public.wiki_pages, include_in_prompt=true) ===
 ${ctx.coachingBrainMarkdown}
@@ -497,17 +558,17 @@ ${buildLiveAthleteTelemetrySection(ctx)}
 
 === NEW BLOCK PARAMETERS (GROUND TRUTH FOR THIS REQUEST) ===
 - Start Monday: ${startWeek}
-- Total Weeks in Block: ${totalWeeks}
+${lengthDirective}
 - Ride Environment Default: ${environment.toUpperCase()}
-- Weekly Hours Budget (loading weeks): ${availableHours}h (~${Math.round(availableHours * 60)} min)
+${buildHoursInstruction(availableHours)}
 - Days Athlete CANNOT Ride (MUST be Rest: duration_minutes=0, zone="Rest"): ${formatUnavailableDays(unavailableSet)}
-- Block Goal: ${blockGoal || 'Periodize optimally toward upcoming A/B/C target events and physiological limiters'}
+- Athlete Check-in Notes / Constraints: ${blockGoal || 'None — let the Chow Brain wiki, profile limiters, and target events set the block focus automatically.'}
 
 === BLOCK START & WEEK 1 OUTPUT REQUIREMENTS ===
 1. Execute Stages 1-4 silently: assess readiness, power curve limiters, CTL/ATL/TSB, race timeline, and candidate coach sessions (#1 Craig, #2 Nathan, Equal Tier 3 #3 Lars & #4 Michel, vetted Pro Reference Templates), resolve conflicts strictly via Craig (#1) -> Nathan (#2) -> Tier 3, then output strict JSON.
 2. Compute updated "estimated_ftp_watts" (integer W), "ftp_rationale", and full "estimated_power_curve" (5s, 1m, 5m, 20m, 60m in integer W).
-3. Build "phase_outline" with ${totalWeeks} entries (week 1..${totalWeeks}) aligned to target_events (4-6w Build, 7-14d Taper 30-50% volume cut, 1-2d openers, or C-race handling).
-4. Generate "week_1_days" with EXACTLY 7 items (day_of_week 1..7), hitting weekly hours accurately on riding days and strictly keeping unavailable days as Rest.
+3. Decide "block_name", "total_weeks" (2-6), "recommended_weekly_hours", and matching "phase_outline" (week 1..total_weeks) aligned to target_events (4-6w Build, 7-14d Taper 30-50% volume cut, 1-2d openers, or C-race handling).
+4. Generate "week_1_days" with EXACTLY 7 items (day_of_week 1..7), matching your weekly hours budget and strictly keeping unavailable days as Rest.
 5. ${buildEnvironmentInstruction(environment, false)}
 6. Populate "week_focus" (1 concise line), "week_notes" (1-2 sentence Week 1 Roundtable attribution/rationale), and each day's "notes" (1-sentence coach attribution + execution/fueling/sleep cue). NEVER write "%FTP" or "% FTP" anywhere.`;
 
@@ -529,7 +590,7 @@ export async function generateBlockNextWeek(params: {
   block: TrainingBlock;
   nextWeekNumber: number;
   nextWeekStart: string;
-  availableHours: number;
+  availableHours?: number | null;
   unavailableSet: Set<number>;
   checkInNotes: string;
   environment: WorkoutEnvironment;
@@ -540,9 +601,8 @@ export async function generateBlockNextWeek(params: {
     apiKey,
     ctx,
     block,
-    nextWeekNumber,
     nextWeekStart,
-    availableHours,
+    availableHours = null,
     unavailableSet,
     checkInNotes,
     environment,
@@ -550,15 +610,7 @@ export async function generateBlockNextWeek(params: {
     thinkingMode = 'low',
   } = params;
 
-  const plannedStep =
-    block.phase_outline?.find((p) => p.week === nextWeekNumber) ??
-    block.phase_outline?.[nextWeekNumber - 1];
-  const targetPhase =
-    plannedStep?.phase ||
-    (nextWeekNumber === block.total_weeks ? 'Recovery' : 'Overload');
-  const targetFocus = plannedStep?.focus || block.goal || targetPhase;
-
-  const prompt = `You are adaptively generating Week ${nextWeekNumber} of ${block.total_weeks} (Monday ${nextWeekStart}) for the active training block, running Chow Brain's 4-Stage Coaching Roundtable.
+  const prompt = `You are designing this training week starting Monday ${nextWeekStart}, evaluating fresh from the Chow Brain wiki and live athlete/Intervals data.
 
 === COMPILED CHOW BRAIN WIKI (public.wiki_pages, include_in_prompt=true) ===
 ${ctx.coachingBrainMarkdown}
@@ -570,22 +622,21 @@ ${buildLiveAthleteTelemetrySection(ctx, block)}
 === PRIOR EXECUTION INSIDE THIS ACTIVE BLOCK ===
 ${blockExecutionHistory.length > 0 ? JSON.stringify(blockExecutionHistory, null, 2) : 'No prior sessions recorded in this block yet.'}
 
-=== THIS WEEK CHECK-IN & TARGETS (GROUND TRUTH) ===
-- Entering Week: Week ${nextWeekNumber} of ${block.total_weeks}
-- Planned Phase: ${targetPhase}
-- Planned Focus: ${targetFocus}
+=== THIS WEEK CHECK-IN & TARGETS (FRESH EVALUATION) ===
+- Target Week Starting: Monday ${nextWeekStart} (prior block is "${block.name}", currently at week ${block.current_week})
 - Ride Environment Default: ${environment.toUpperCase()}
-- Available Hours This Week: ${availableHours}h (~${Math.round(availableHours * 60)} min) — appropriately reduce volume if Recovery/Deload/Taper or fatigued
+${buildHoursInstruction(availableHours)}
 - Days Athlete CANNOT Ride (MUST be Rest: duration_minutes=0, zone="Rest"): ${formatUnavailableDays(unavailableSet)}
 - Athlete Check-in Notes: ${checkInNotes || 'None'}
 
-=== ADAPTATION & OUTPUT REQUIREMENTS ===
-1. Carefully audit prior block adherence, athlete post-workout notes, Intervals.icu rides, and CTL/ATL/TSB/Ramp Rate. Under #1 Craig and #2 Nathan ("Cup of Water"), NEVER guilt-stack skipped intervals onto this week; if fatigue/TSB/notes show high strain, reduce rep/set volume or dial back intensity.
-2. When continuing a loading wave (not Recovery/Taper/illness), progress or repeat key physiological overload archetypes cleanly for adaptation.
-3. Re-evaluate and return updated "estimated_ftp_watts", "ftp_rationale", and "estimated_power_curve" (5s, 1m, 5m, 20m, 60m integer W).
-4. Return "days" with EXACTLY 7 items (day_of_week 1..7) strictly respecting unavailable days and weekly hours.
-5. ${buildEnvironmentInstruction(environment, false)}
-6. Populate "adapted_focus" (1 concise line), "week_notes" (1-2 sentence Roundtable attribution/rationale explaining how the coaches adapted Week ${nextWeekNumber}), and each day's "notes" (1-sentence coach attribution + execution/fueling cue). NEVER write "%FTP" or "% FTP" anywhere.`;
+=== FRESH WIKI EVALUATION & OUTPUT REQUIREMENTS ===
+1. Do NOT anchor to any prior fixed weekly hours or pre-planned Week-1 outline. Evaluate fresh from the Chow Brain wiki, live athlete_profile, recent completion/notes, target_events, and Intervals.icu rides & CTL/ATL/TSB/Ramp Rate. Under #1 Craig and #2 Nathan ("Cup of Water"), NEVER guilt-stack skipped intervals; scale intensity and load cleanly to current readiness.
+2. BLOCK DECISION: Decide freely whether this week continues the current block ("should_start_new_block": false, setting "week_phase" and "adapted_focus" freshly for right now) OR transitions into a brand-new block ("should_start_new_block": true, populating "new_block_name", "new_block_total_weeks" 2-6, and "new_block_phase_outline").
+3. Progress or repeat key physiological overload archetypes appropriately when loading, or shift cleanly to Recovery/Taper/Base when readiness or events require it.
+4. Re-evaluate and return updated "estimated_ftp_watts", "ftp_rationale", and "estimated_power_curve" (5s, 1m, 5m, 20m, 60m integer W).
+5. Return "days" with EXACTLY 7 items (day_of_week 1..7) strictly respecting unavailable days and weekly hours.
+6. ${buildEnvironmentInstruction(environment, false)}
+7. Populate "week_phase", "adapted_focus" (1 concise line), "week_notes" (1-2 sentence Roundtable attribution/rationale explaining how the coaches built this week), and each day's "notes" (1-sentence coach attribution + execution/fueling cue). NEVER write "%FTP" or "% FTP" anywhere.`;
 
   return generateStructuredJson<NextWeekGenerationResult>(
     apiKey,

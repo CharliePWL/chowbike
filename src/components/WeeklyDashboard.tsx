@@ -156,9 +156,7 @@ export function WeeklyDashboard({
   const exportableCount = workouts.filter(isExportableWorkout).length;
   const zoneSplit = computeWeeklyZoneSplit(workouts, ftpWatts);
 
-  const canGenerateNextWeek =
-    activeBlock !== null && activeBlock.current_week < activeBlock.total_weeks;
-  const nextWeekNumber = activeBlock ? activeBlock.current_week + 1 : 1;
+  const canGenerateNextWeek = activeBlock !== null;
 
   const currentPhaseLabel = activeBlock
     ? activeBlock.phase_outline?.find(
@@ -509,7 +507,7 @@ export function WeeklyDashboard({
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>
-                        Generate Wk {nextWeekNumber}/{activeBlock.total_weeks}
+                        Generate Next Week
                       </span>
                     </button>
 

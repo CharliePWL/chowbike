@@ -1,6 +1,13 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { persistGeneratedWeek, updateEstimatedFtp } from '@/lib/ai/blockHelpers';
+import {
+  createActiveTrainingBlock,
+  normalizeBlockTotalWeeks,
+  normalizePhaseOutline,
+  persistGeneratedWeek,
+  resolveWeeklyHours,
+  updateEstimatedFtp,
+} from '@/lib/ai/blockHelpers';
 import { formatGeminiError } from '@/lib/ai/gemini';
 import {
   generateBlockNextWeek,
@@ -15,11 +22,18 @@ export const maxDuration = 60;
 
 interface NextWeekBody {
   blockId?: string;
-  availableHours?: number;
+  availableHours?: number | null;
   unavailableDays?: number[];
   checkInNotes?: string;
   environment?: 'indoor' | 'outdoor';
   thinkingMode?: 'low' | 'high';
+}
+
+function parseOptionalHours(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(2, Math.min(35, num));
 }
 
 export async function POST(request: Request) {
@@ -68,20 +82,10 @@ export async function POST(request: Request) {
     }
 
     const block = blockData as TrainingBlock;
-    if (block.current_week >= block.total_weeks) {
-      return NextResponse.json(
-        { error: 'All weeks in this block have already been generated.' },
-        { status: 400 }
-      );
-    }
-
     const nextWeekNumber = block.current_week + 1;
     const nextWeekStart = addDays(block.start_week, (nextWeekNumber - 1) * 7);
 
-    const availableHours = Math.max(
-      2,
-      Math.min(35, Number(body.availableHours ?? block.default_hours) || 16)
-    );
+    const availableHoursCap = parseOptionalHours(body.availableHours);
     const unavailableArr = (
       Array.isArray(body.unavailableDays)
         ? body.unavailableDays
@@ -153,7 +157,7 @@ export async function POST(request: Request) {
       block,
       nextWeekNumber,
       nextWeekStart,
-      availableHours,
+      availableHours: availableHoursCap,
       unavailableSet,
       checkInNotes,
       environment,
@@ -170,17 +174,86 @@ export async function POST(request: Request) {
       estimatedPowerCurve: generated.estimated_power_curve,
     });
 
+    const effectiveHours = resolveWeeklyHours({
+      availableHoursCap,
+      recommendedWeeklyHours: generated.recommended_weekly_hours,
+      days: generated.days ?? [],
+      fallbackHours: Number(block.default_hours) || 12,
+    });
+
+    // If Chow Brain decided to start a new block here, transition cleanly
+    if (generated.should_start_new_block && generated.new_block_name?.trim()) {
+      const newBlockName = generated.new_block_name.trim();
+      const newTotalWeeks = normalizeBlockTotalWeeks(
+        generated.new_block_total_weeks,
+        4
+      );
+      const newOutline = normalizePhaseOutline(
+        generated.new_block_phase_outline,
+        newTotalWeeks,
+        generated.adapted_focus?.trim() || targetOutlineFocus
+      );
+
+      const newBlock = await createActiveTrainingBlock({
+        supabase,
+        userId: user.id,
+        name: newBlockName,
+        goal:
+          generated.adapted_focus?.trim() ||
+          newOutline[0]?.focus ||
+          block.goal ||
+          null,
+        startWeek: nextWeekStart,
+        totalWeeks: newTotalWeeks,
+        phaseOutline: newOutline,
+        defaultHours: effectiveHours,
+        unavailableDays: unavailableArr,
+      });
+
+      const wk1Phase = newOutline[0]?.phase || 'Build';
+      const { week, workouts } = await persistGeneratedWeek({
+        supabase,
+        weekStart: nextWeekStart,
+        title: `${newBlockName} · Week 1 of ${newTotalWeeks} (${wk1Phase})`,
+        focus:
+          generated.adapted_focus?.trim() ||
+          newOutline[0]?.focus ||
+          targetOutlineFocus,
+        notes: generated.week_notes?.trim() || null,
+        blockId: newBlock.id,
+        blockName: newBlockName,
+        blockWeek: 1,
+        blockTotalWeeks: newTotalWeeks,
+        blockPhase: wk1Phase,
+        environment,
+        days: generated.days ?? [],
+        unavailableSet,
+      });
+
+      revalidatePath('/');
+      return NextResponse.json({
+        block: newBlock,
+        week,
+        workouts,
+        weekStart: nextWeekStart,
+        intervalsRidesCount: ctx.intervalsResult.rides.length,
+      });
+    }
+
+    const freshPhase = generated.week_phase?.trim() || targetPhase;
+    const effectiveTotalWeeks = Math.max(block.total_weeks, nextWeekNumber);
+
     const { week, workouts } = await persistGeneratedWeek({
       supabase,
       weekStart: nextWeekStart,
-      title: `${block.name} · Week ${nextWeekNumber} of ${block.total_weeks} (${targetPhase})`,
+      title: `${block.name} · Week ${nextWeekNumber} of ${effectiveTotalWeeks} (${freshPhase})`,
       focus: generated.adapted_focus?.trim() || targetOutlineFocus,
       notes: generated.week_notes?.trim() || null,
       blockId: block.id,
       blockName: block.name,
       blockWeek: nextWeekNumber,
-      blockTotalWeeks: block.total_weeks,
-      blockPhase: targetPhase,
+      blockTotalWeeks: effectiveTotalWeeks,
+      blockPhase: freshPhase,
       environment,
       days: generated.days ?? [],
       unavailableSet,
@@ -190,7 +263,8 @@ export async function POST(request: Request) {
       .from('training_blocks')
       .update({
         current_week: nextWeekNumber,
-        default_hours: availableHours,
+        total_weeks: effectiveTotalWeeks,
+        default_hours: effectiveHours,
         unavailable_days: unavailableArr,
       })
       .eq('id', block.id)
