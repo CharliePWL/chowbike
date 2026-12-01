@@ -3,18 +3,23 @@ import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai';
 export type AiThinkingMode = 'low' | 'high';
 
 const MODEL_FALLBACK_CHAIN = [
-  'gemini-3.6-flash',
-  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
 ] as const;
 
+const MIN_GEMINI_DEADLINE_MS = 10_000;
 const PER_CALL_TIMEOUT_MS = 22_000;
-const TOTAL_DEADLINE_MS = 48_000;
+const TOTAL_DEADLINE_MS = 52_000;
 
 function isTransientOrUnavailableError(err: unknown): boolean {
   if (err instanceof SyntaxError) return true;
+  const name = err instanceof Error ? err.name : '';
   const msg = err instanceof Error ? err.message : String(err);
   return (
+    name === 'AbortError' ||
+    name === 'TimeoutError' ||
     msg.includes('"code":503') ||
     msg.includes('"code":429') ||
     msg.includes('"code":404') ||
@@ -25,7 +30,7 @@ function isTransientOrUnavailableError(err: unknown): boolean {
     msg.includes('DEADLINE_EXCEEDED') ||
     msg.includes('high demand') ||
     msg.includes('empty response') ||
-    /timed?\s*out|timeout|aborted|ETIMEDOUT|ECONNRESET/i.test(msg)
+    /timed?\s*out|timeout|aborted|fetch failed|ETIMEDOUT|ECONNRESET/i.test(msg)
   );
 }
 
@@ -82,12 +87,15 @@ export async function generateStructuredJson<T>(
 
   for (let i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
     const remainingMs = totalDeadlineMs - (Date.now() - startedAt);
-    if (remainingMs < 5_000) {
+    if (remainingMs < MIN_GEMINI_DEADLINE_MS) {
       break;
     }
 
     const model = MODEL_FALLBACK_CHAIN[i];
-    const callTimeoutMs = Math.min(perCallTimeoutMs, remainingMs);
+    const callTimeoutMs = Math.max(
+      MIN_GEMINI_DEADLINE_MS,
+      Math.min(perCallTimeoutMs, remainingMs)
+    );
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { timeout: callTimeoutMs },
