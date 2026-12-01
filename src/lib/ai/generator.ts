@@ -105,6 +105,18 @@ export interface NextWeekGenerationResult {
   days: GeneratedDayItem[];
 }
 
+export interface CouncilChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CouncilChatReply {
+  answer: string;
+  coaches_consulted: string[];
+  wiki_pages_used: string[];
+  suggested_followups: string[];
+}
+
 const PHASE_OUTLINE_ITEM_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -732,6 +744,87 @@ ${JSON.stringify(weekSchedule, null, 2)}
     prompt,
     DAY_ITEM_SCHEMA,
     0.3,
+    thinkingMode
+  );
+}
+
+const COUNCIL_CHAT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    answer: {
+      type: Type.STRING,
+      description:
+        'Well-structured, concise markdown response representing the Council of Coaches (#1 Craig Upton, #2 Nathan Haas, Tier 3 #3 Lars Skjønnhaug Holm & #4 Michel Geerinck) grounded in live Chowbike & Intervals data.',
+    },
+    coaches_consulted: {
+      type: Type.ARRAY,
+      description:
+        'List of coach voices contributing to this answer, e.g. ["Craig Upton (#1)", "Nathan Haas (#2)", "Michel Geerinck (#4)"].',
+      items: { type: Type.STRING },
+    },
+    wiki_pages_used: {
+      type: Type.ARRAY,
+      description:
+        'Short list of relevant wiki page titles referenced in this response (e.g. ["Coaching Hierarchy & Framework", "Digestible Training Load"]).',
+      items: { type: Type.STRING },
+    },
+    suggested_followups: {
+      type: Type.ARRAY,
+      description:
+        '2 or 3 short natural follow-up questions the athlete could tap next.',
+      items: { type: Type.STRING },
+    },
+  },
+  required: [
+    'answer',
+    'coaches_consulted',
+    'wiki_pages_used',
+    'suggested_followups',
+  ],
+};
+
+/**
+ * Answers an athlete question using the Chow Brain wiki Council of Coaches + live telemetry.
+ */
+export async function generateCouncilChatReply(params: {
+  apiKey: string;
+  ctx: WikiCoachingContext;
+  messages: CouncilChatTurn[];
+  thinkingMode?: AiThinkingMode;
+}): Promise<CouncilChatReply> {
+  const { apiKey, ctx, messages, thinkingMode = 'low' } = params;
+
+  const recentTurns = messages.slice(-12);
+  const transcript = recentTurns
+    .map((m) => `${m.role === 'user' ? 'ATHLETE (Charlie)' : 'COUNCIL OF COACHES'}: ${m.content}`)
+    .join('\n\n');
+
+  const prompt = `You are Charlie's Council of Cycling Coaches powered by his compiled Chow Brain wiki and live training/telemetry data. Answer Charlie's latest question collaboratively, concisely, and specifically for him right now.
+
+=== COMPILED CHOW BRAIN WIKI (public.wiki_pages, include_in_prompt=true) ===
+${ctx.coachingBrainMarkdown}
+
+${buildRoundtableGovernanceSection()}
+
+${buildLiveAthleteTelemetrySection(ctx)}
+
+=== CONVERSATION TRANSCRIPT ===
+${transcript}
+
+=== COUNCIL CHAT RESPONSE RULES ===
+1. Answer as the **Council of Coaches** applying Coaching Hierarchy & Framework (#1 Core Head Coach Craig Upton -> #2 Deputy Nathan Haas -> Equal Tier 3 Specialists #3 Lars Skjønnhaug Holm & #4 Michel Geerinck, plus Pro Cycling Reference Workouts when interval structures apply).
+2. Structure "answer" cleanly with compact markdown:
+   - Start with **Council Consensus** (2-3 crisp sentences giving the clear verdict led by #1 Craig and #2 Nathan).
+   - Add short bullet points for each relevant coach's perspective (**Craig Upton (#1)**, **Nathan Haas (#2)**, **Lars Skjønnhaug Holm (#3)**, **Michel Geerinck (#4)** — include the coaches who add genuine insight to this question, noting tradeoffs or agreements clearly).
+   - End with a short **Actionable Takeaway for You** referencing Charlie's live numbers right now (live mFTP ${ctx.currentFtp}W, live power curve, CTL/ATL/TSB, recent rides, current week schedule, or target events).
+3. LIVE TRUTH OVER STALE WIKI NUMBERS: Always translate any watt recommendations or training zones to Charlie's current live FTP/power curve — NEVER cite stale 2025/2026 historical watts as current targets, and NEVER write "%FTP" or "% FTP". Use absolute Watts.
+4. Keep the tone direct, insightful, grounded strictly in what is actually in the wiki and live telemetry, and easy to scan on a phone screen.`;
+
+  return generateStructuredJson<CouncilChatReply>(
+    apiKey,
+    prompt,
+    COUNCIL_CHAT_SCHEMA,
+    0.4,
     thinkingMode
   );
 }

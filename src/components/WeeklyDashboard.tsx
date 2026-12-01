@@ -19,6 +19,7 @@ import {
   Flag,
   Loader2,
   LogOut,
+  MessageSquare,
   RotateCcw,
   Send,
   Sparkles,
@@ -58,6 +59,10 @@ import {
   type TrainingWeek,
   type Workout,
 } from '@/types/training';
+import {
+  CouncilChatView,
+  type CouncilChatMessage,
+} from './CouncilChatView';
 import { DayCard } from './DayCard';
 import { EventCountdownBanner } from './EventCountdownBanner';
 import { EventModal } from './EventModal';
@@ -97,8 +102,11 @@ export function WeeklyDashboard({
     () => null
   );
 
-  const [activeTab, setActiveTab] = useState<'block' | 'events' | 'profile'>(
-    'block'
+  const [activeTab, setActiveTab] = useState<
+    'block' | 'events' | 'council' | 'profile'
+  >('block');
+  const [councilMessages, setCouncilMessages] = useState<CouncilChatMessage[]>(
+    []
   );
   const [blockModalMode, setBlockModalMode] = useState<
     'start' | 'next-week' | null
@@ -268,13 +276,14 @@ export function WeeklyDashboard({
   }
 
   const navItems: Array<{
-    id: 'block' | 'events' | 'profile';
+    id: 'block' | 'events' | 'council' | 'profile';
     label: string;
     mobileLabel: string;
     icon: typeof Calendar;
   }> = [
     { id: 'block', label: 'Calendar', mobileLabel: 'Calendar', icon: Calendar },
     { id: 'events', label: 'Events', mobileLabel: 'Events', icon: Flag },
+    { id: 'council', label: 'Council', mobileLabel: 'Council', icon: MessageSquare },
     { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: User },
   ];
 
@@ -348,6 +357,13 @@ export function WeeklyDashboard({
             profile={profile}
             powerCurves={powerCurves}
             userEmail={userEmail}
+          />
+        ) : activeTab === 'council' ? (
+          <CouncilChatView
+            currentWeekStart={weekStart}
+            ftpWatts={ftpWatts}
+            messages={councilMessages}
+            onMessagesChange={setCouncilMessages}
           />
         ) : activeTab === 'events' ? (
           <EventsCalendarView
@@ -664,7 +680,7 @@ export function WeeklyDashboard({
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E1E5EB] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
-        <div className="grid grid-cols-3">
+        <div className="grid grid-cols-4">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
